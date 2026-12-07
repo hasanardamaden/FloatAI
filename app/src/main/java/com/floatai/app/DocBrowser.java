@@ -32,11 +32,11 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Recent documents + simple folder browser shown inside the floating window. */
+/** Recent documents + folder browser inside the floating window. Tap files to select, then "Attach (N)". */
 class DocBrowser extends LinearLayout {
 
     interface Listener {
-        void onFile(File f);
+        void onFiles(List<File> files);
         void onSystemPicker();
         void onClose();
     }
@@ -51,7 +51,8 @@ class DocBrowser extends LinearLayout {
     private final List<File> items = new ArrayList<>();
     private final Adapter adapter = new Adapter();
     private final TextView title, empty;
-    private final View up;
+    private final View up, attach;
+    private final java.util.LinkedHashMap<String, File> selected = new java.util.LinkedHashMap<>();
     private final File root = Environment.getExternalStorageDirectory();
     private File dir = null; // null = recent documents
 
@@ -81,6 +82,10 @@ class DocBrowser extends LinearLayout {
         title.setEllipsize(TextUtils.TruncateAt.START);
         title.setPadding(Toolbar.dp(c, 6), 0, Toolbar.dp(c, 4), 0);
         bar.addView(title, new LayoutParams(0, -2, 1));
+        attach = Toolbar.button(c, "check", "Attach", true);
+        attach.setOnClickListener(v -> listener.onFiles(new ArrayList<>(selected.values())));
+        attach.setVisibility(GONE);
+        bar.addView(attach);
         View sys = Toolbar.button(c, IconDrawable.FOLDER, "Files app…", false);
         sys.setOnClickListener(v -> listener.onSystemPicker());
         bar.addView(sys);
@@ -120,7 +125,11 @@ class DocBrowser extends LinearLayout {
         lv.setScrollbarFadingEnabled(false);
         lv.setOnItemClickListener((p, v, pos, id) -> {
             File f = items.get(pos);
-            if (f.isDirectory()) open(f); else listener.onFile(f);
+            if (f.isDirectory()) { open(f); return; }
+            String key = f.getAbsolutePath();
+            if (selected.remove(key) == null) selected.put(key, f);
+            adapter.notifyDataSetChanged();
+            updateBar();
         });
         addView(lv, new LayoutParams(-1, 0, 1));
     }
@@ -131,7 +140,20 @@ class DocBrowser extends LinearLayout {
         chips.addView(b);
     }
 
-    /** Opens a folder, or the recent-documents list when {@code folder} is null. */
+    /** Clears the selection and shows Recent. */
+    void reset() {
+        selected.clear();
+        updateBar();
+        open(null);
+    }
+
+    private void updateBar() {
+        int n = selected.size();
+        attach.setVisibility(n > 0 ? VISIBLE : GONE);
+        Toolbar.setLabel(attach, "Attach (" + n + ")");
+    }
+
+    /** Opens a folder, or the recent-documents list when {@code folder} is null. Selection is kept. */
     void open(File folder) {
         dir = folder;
         up.setVisibility(folder == null ? GONE : VISIBLE);
@@ -226,7 +248,7 @@ class DocBrowser extends LinearLayout {
         public View getView(int pos, View convert, ViewGroup parent) {
             Context c = getContext();
             LinearLayout row;
-            ImageView icon;
+            ImageView icon, mark;
             TextView name, info;
             if (convert instanceof LinearLayout) {
                 row = (LinearLayout) convert;
@@ -234,6 +256,7 @@ class DocBrowser extends LinearLayout {
                 LinearLayout texts = (LinearLayout) row.getChildAt(1);
                 name = (TextView) texts.getChildAt(0);
                 info = (TextView) texts.getChildAt(1);
+                mark = (ImageView) row.getChildAt(2);
             } else {
                 row = new LinearLayout(c);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -254,9 +277,16 @@ class DocBrowser extends LinearLayout {
                 texts.addView(name);
                 texts.addView(info);
                 row.addView(texts, new LayoutParams(0, -2, 1));
+                mark = new ImageView(c);
+                mark.setImageDrawable(new IconDrawable("check"));
+                row.addView(mark, new LayoutParams(Toolbar.dp(c, 30), Toolbar.dp(c, 30)));
             }
             File f = items.get(pos);
             boolean isDir = f.isDirectory();
+            boolean sel = !isDir && selected.containsKey(f.getAbsolutePath());
+            mark.setVisibility(sel ? VISIBLE : INVISIBLE);
+            row.setBackground(sel ? Toolbar.box(c, 0xFFE6E6E6, 3, 8) : null);
+            name.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
             icon.setImageDrawable(new IconDrawable(isDir ? IconDrawable.FOLDER
                     : supported(f.getName(), false) ? IconDrawable.DOC : IconDrawable.GALLERY));
             name.setText(f.getName());

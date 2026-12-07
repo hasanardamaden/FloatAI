@@ -556,7 +556,7 @@ public class OverlayService extends Service {
         showPanel();
         if (photoGrid == null) {
             photoGrid = new PhotoGrid(ui, new PhotoGrid.Listener() {
-                @Override public void onPhoto(Uri uri) { hideGrid(); attachUri(uri); }
+                @Override public void onPhotos(List<Uri> uris) { hideGrid(); attachUris(uris); }
                 @Override public void onMore() { hideGrid(); openSystemPicker(PickerActivity.KIND_PHOTO); }
                 @Override public void onClose() { hideGrid(); }
             });
@@ -606,52 +606,78 @@ public class OverlayService extends Service {
         hideGrid();
         if (docBrowser == null) {
             docBrowser = new DocBrowser(ui, new DocBrowser.Listener() {
-                @Override public void onFile(File f) { hideGrid(); attachUri(Uri.fromFile(f)); }
+                @Override public void onFiles(List<File> files) {
+                    hideGrid();
+                    List<Uri> uris = new java.util.ArrayList<>();
+                    for (File f : files) uris.add(Uri.fromFile(f));
+                    attachUris(uris);
+                }
                 @Override public void onSystemPicker() { hideGrid(); openSystemPicker(PickerActivity.KIND_DOC); }
                 @Override public void onClose() { hideGrid(); }
             });
             content.addView(docBrowser, new FrameLayout.LayoutParams(-1, -1));
-            docBrowser.open(null);
         }
+        docBrowser.reset();
         docBrowser.setVisibility(View.VISIBLE);
         web.setVisibility(View.INVISIBLE);
     }
 
-    /** Copies a photo from the grid and attaches it. */
-    private void attachUri(Uri uri) {
+    /** Copies the chosen photos/files and attaches them. */
+    private void attachUris(List<Uri> uris) {
+        if (uris.isEmpty()) return;
+        toast(uris.size() == 1 ? "Attaching…" : "Attaching " + uris.size() + " files…");
         new Thread(() -> {
-            FileUtil.Picked p;
-            try { p = FileUtil.copy(this, uri); } catch (Exception e) { p = null; }
-            final FileUtil.Picked fp = p;
+            List<FileUtil.Picked> ps = FileUtil.copyAll(this, uris);
             main.post(() -> {
-                if (fp == null) toast("Couldn't open that file.");
-                else onPicked(fp, PickerActivity.KIND_PHOTO);
+                if (ps.isEmpty()) toast("Couldn't open that file.");
+                else onPicked(ps, PickerActivity.KIND_PHOTO);
             });
         }).start();
     }
 
     /** Called by PickerActivity. */
-    void onPicked(FileUtil.Picked p, String kind) {
+    void onPicked(List<FileUtil.Picked> picked, String kind) {
         comeBackAfterPicker();
         if (PickerActivity.KIND_CHOOSER.equals(kind)) {
             if (chooserCb != null) {
-                chooserCb.onReceiveValue(p != null ? new Uri[]{FilesProvider.uriFor(this, p.file)} : null);
+                Uri[] uris = null;
+                if (picked != null && !picked.isEmpty()) {
+                    uris = new Uri[picked.size()];
+                    for (int k = 0; k < uris.length; k++) uris[k] = FilesProvider.uriFor(this, picked.get(k).file);
+                }
+                chooserCb.onReceiveValue(uris);
                 chooserCb = null;
             }
             return;
         }
-        if (p == null) return;
-        FileUtil.setPending(this, p.file);
+        if (picked == null || picked.isEmpty()) return;
         new Thread(() -> {
-            String b64 = FileUtil.readBase64(p.file);
+            List<String[]> files = new java.util.ArrayList<>();
+            List<String> tooBig = new java.util.ArrayList<>();
+            File firstBig = null;
+            long total = 0;
+            for (FileUtil.Picked p : picked) {
+                String b64 = total + p.file.length() <= 40L * 1024 * 1024 ? FileUtil.readBase64(p.file) : null;
+                if (b64 == null) {
+                    tooBig.add(p.name);
+                    if (firstBig == null) firstBig = p.file;
+                    continue;
+                }
+                total += p.file.length();
+                files.add(new String[]{b64, p.mime, p.name});
+            }
+            final File big = firstBig;
             main.post(() -> {
                 ensureWindows();
                 showPanel();
-                if (b64 == null) {
-                    toast("That file is large: tap Gemini's + → Upload, it's picked automatically.");
-                    return;
+                if (big != null) {
+                    FileUtil.setPending(this, big);
+                    toast("Too large to paste: " + TextUtils.join(", ", tooBig)
+                            + ". Tap Gemini's + → Upload for it.");
                 }
-                compose(b64, p.mime, p.name, null, false);
+                if (!files.isEmpty() && web != null) {
+                    web.evaluateJavascript(WebSetup.attachFilesJs(files), null);
+                }
             });
         }).start();
     }

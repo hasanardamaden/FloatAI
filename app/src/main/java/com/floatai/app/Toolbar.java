@@ -73,6 +73,13 @@ final class Toolbar {
         return b;
     }
 
+    /** Changes the text of a button made by {@link #button}. */
+    static void setLabel(View button, String label) {
+        if (button instanceof LinearLayout && ((LinearLayout) button).getChildCount() > 1) {
+            ((TextView) ((LinearLayout) button).getChildAt(1)).setText(label);
+        }
+    }
+
     private static void add(Context c, LinearLayout row, String icon, String label, View.OnClickListener l) {
         View v = button(c, icon, label, label != null);
         v.setOnClickListener(l);

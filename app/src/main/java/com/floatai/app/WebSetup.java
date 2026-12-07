@@ -94,6 +94,38 @@ public final class WebSetup {
              + (text == null ? "null" : jsString(text)) + "," + send + ");";
     }
 
+    /**
+     * Pastes several files into the message box, one after another (each waits for the previous
+     * one to show up). files: {base64, mime, name}. Reports 'attached' or 'unknown'.
+     */
+    static String attachFilesJs(java.util.List<String[]> files) {
+        StringBuilder arr = new StringBuilder("[");
+        for (int i = 0; i < files.size(); i++) {
+            String[] f = files.get(i);
+            if (i > 0) arr.append(',');
+            arr.append("[\"").append(f[0]).append("\",").append(jsString(f[1])).append(',')
+               .append(jsString(f[2])).append(']');
+        }
+        arr.append(']');
+        return "(function(files){var B=FloatAIBridge;"
+             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
+             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
+             + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
+             + "uploader-file-preview,.file-preview-container > *').length;}"
+             + "var e=ed();if(!e){B.result('noeditor');return;}"
+             + "var i=0,ok=0;"
+             + "function next(){if(i>=files.length){B.result(ok===files.length?'attached':'unknown');return;}"
+             + "var f=files[i++];try{var bin=atob(f[0]),a=new Uint8Array(bin.length);"
+             + "for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);"
+             + "var file=new File([a],f[2],{type:f[1],lastModified:Date.now()});"
+             + "var dt=new DataTransfer();dt.items.add(file);var before=prev();e.focus();"
+             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
+             + "var n=0;(function c(){if(prev()>before){ok++;setTimeout(next,300);return;}"
+             + "if(++n>16){setTimeout(next,300);return;}setTimeout(c,250);})();"
+             + "}catch(err){next();}}"
+             + "next();})(" + arr + ");";
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     public static void configure(WebView w, Context ctx, PageListener listener) {
         WebSettings s = w.getSettings();

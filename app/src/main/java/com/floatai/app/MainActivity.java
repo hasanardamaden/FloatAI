@@ -197,18 +197,30 @@ public class MainActivity extends Activity {
             fileCallback = null;
             return;
         }
-        if ((req == REQ_PHOTO || req == REQ_DOC) && result == RESULT_OK && data != null && data.getData() != null) {
-            Uri uri = data.getData();
+        if ((req == REQ_PHOTO || req == REQ_DOC) && result == RESULT_OK) {
+            java.util.List<Uri> uris = FileUtil.resultUris(data);
+            if (uris.isEmpty()) return;
             new Thread(() -> {
-                FileUtil.Picked p;
-                try { p = FileUtil.copy(this, uri); } catch (Exception e) { p = null; }
-                final FileUtil.Picked fp = p;
-                final String b64 = fp != null ? FileUtil.readBase64(fp.file) : null;
+                java.util.List<FileUtil.Picked> ps = FileUtil.copyAll(this, uris);
+                java.util.List<String[]> files = new java.util.ArrayList<>();
+                java.util.List<String> tooBig = new java.util.ArrayList<>();
+                java.io.File firstBig = null;
+                long total = 0;
+                for (FileUtil.Picked p : ps) {
+                    String b64 = total + p.file.length() <= 40L * 1024 * 1024 ? FileUtil.readBase64(p.file) : null;
+                    if (b64 == null) { tooBig.add(p.name); if (firstBig == null) firstBig = p.file; continue; }
+                    total += p.file.length();
+                    files.add(new String[]{b64, p.mime, p.name});
+                }
+                final java.io.File big = firstBig;
                 runOnUiThread(() -> {
-                    if (fp == null) { toast("Couldn't open that file."); return; }
-                    FileUtil.setPending(this, fp.file);
-                    if (b64 == null) { toast("That file is large: tap Gemini's + → Upload, it's picked automatically."); return; }
-                    compose(b64, fp.mime, fp.name, null, false);
+                    if (ps.isEmpty()) { toast("Couldn't open that file."); return; }
+                    if (big != null) {
+                        FileUtil.setPending(this, big);
+                        toast("Too large to paste: " + android.text.TextUtils.join(", ", tooBig)
+                                + ". Tap Gemini's + → Upload for it.");
+                    }
+                    if (!files.isEmpty()) web.evaluateJavascript(WebSetup.attachFilesJs(files), null);
                 });
             }).start();
         }

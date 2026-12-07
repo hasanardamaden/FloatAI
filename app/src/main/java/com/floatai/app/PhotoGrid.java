@@ -29,11 +29,11 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Recent photos shown inside the floating window. Tap one to attach it. */
+/** Recent photos inside the floating window. Tap to select/deselect, then "Attach (N)". */
 class PhotoGrid extends LinearLayout {
 
     interface Listener {
-        void onPhoto(Uri uri);
+        void onPhotos(List<Uri> uris);
         void onMore();
         void onClose();
     }
@@ -41,7 +41,9 @@ class PhotoGrid extends LinearLayout {
     private final Listener listener;
     private final List<Long> ids = new ArrayList<>();
     private final GridView grid;
-    private final TextView empty;
+    private final TextView empty, title;
+    private final View attach;
+    private final java.util.LinkedHashSet<Long> selected = new java.util.LinkedHashSet<>();
     private final Adapter adapter = new Adapter();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -75,12 +77,20 @@ class PhotoGrid extends LinearLayout {
         LinearLayout bar = new LinearLayout(c);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(Toolbar.dp(c, 6), Toolbar.dp(c, 6), Toolbar.dp(c, 2), Toolbar.dp(c, 6));
-        TextView title = new TextView(c);
-        title.setText("Choose a photo");
+        title = new TextView(c);
+        title.setText("Choose photos");
         title.setTextColor(Color.BLACK);
         title.setTextSize(17);
         title.setTypeface(null, Typeface.BOLD);
         bar.addView(title, new LayoutParams(0, -2, 1));
+        attach = Toolbar.button(c, "check", "Attach", true);
+        attach.setOnClickListener(v -> {
+            List<Uri> uris = new ArrayList<>();
+            for (long id : selected) uris.add(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id));
+            listener.onPhotos(uris);
+        });
+        attach.setVisibility(GONE);
+        bar.addView(attach);
         View more = Toolbar.button(c, IconDrawable.GALLERY, "All photos…", false);
         more.setOnClickListener(v -> listener.onMore());
         bar.addView(more);
@@ -107,13 +117,26 @@ class PhotoGrid extends LinearLayout {
         grid.setOverScrollMode(OVER_SCROLL_NEVER);
         grid.setScrollbarFadingEnabled(false);
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((p, v, pos, id) -> listener.onPhoto(
-                ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ids.get(pos))));
+        grid.setOnItemClickListener((p, v, pos, rowId) -> {
+            long id = ids.get(pos);
+            if (!selected.remove(id)) selected.add(id);
+            if (v instanceof Cell) { ((Cell) v).sel = selected.contains(id); v.invalidate(); }
+            updateBar();
+        });
         addView(grid, new LayoutParams(-1, 0, 1));
     }
 
-    /** (Re)loads the newest 300 photos. */
+    private void updateBar() {
+        int n = selected.size();
+        attach.setVisibility(n > 0 ? VISIBLE : GONE);
+        Toolbar.setLabel(attach, "Attach (" + n + ")");
+        title.setText(n > 0 ? n + " selected" : "Choose photos");
+    }
+
+    /** (Re)loads the newest 300 photos and clears the selection. */
     void load() {
+        selected.clear();
+        updateBar();
         pool.execute(() -> {
             List<Long> found = new ArrayList<>();
             try (Cursor cur = getContext().getContentResolver().query(
@@ -151,11 +174,42 @@ class PhotoGrid extends LinearLayout {
         }
     }
 
-    /** Square image cell. */
+    /** Square image cell; draws a thick frame and a check mark when selected. */
     private static class Cell extends ImageView {
         long id = -1;
-        Cell(Context c) { super(c); }
+        boolean sel = false;
+        private final android.graphics.Paint frame = new android.graphics.Paint();
+        private final android.graphics.Paint dot = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final IconDrawable check = new IconDrawable("check");
+        private final float d;
+
+        Cell(Context c) {
+            super(c);
+            d = c.getResources().getDisplayMetrics().density;
+            frame.setStyle(android.graphics.Paint.Style.STROKE);
+            frame.setColor(Color.BLACK);
+            frame.setStrokeWidth(6 * d);
+        }
+
         @Override protected void onMeasure(int w, int h) { super.onMeasure(w, w); }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            if (!sel) return;
+            c.drawRect(3 * d, 3 * d, getWidth() - 3 * d, getHeight() - 3 * d, frame);
+            float r = 15 * d, cx = getWidth() - r - 6 * d, cy = r + 6 * d;
+            dot.setStyle(android.graphics.Paint.Style.FILL);
+            dot.setColor(Color.WHITE);
+            c.drawCircle(cx, cy, r, dot);
+            dot.setStyle(android.graphics.Paint.Style.STROKE);
+            dot.setColor(Color.BLACK);
+            dot.setStrokeWidth(2.5f * d);
+            c.drawCircle(cx, cy, r, dot);
+            int s = Math.round(r * 1.3f);
+            check.setBounds(Math.round(cx - s / 2f), Math.round(cy - s / 2f), Math.round(cx + s / 2f), Math.round(cy + s / 2f));
+            check.draw(c);
+        }
     }
 
     private class Adapter extends BaseAdapter {
@@ -170,6 +224,7 @@ class PhotoGrid extends LinearLayout {
             cell.setBackgroundColor(Color.LTGRAY);
             long id = ids.get(pos);
             cell.id = id;
+            cell.sel = selected.contains(id);
             Bitmap b = cache.get(id);
             cell.setImageBitmap(b);
             if (b == null) {

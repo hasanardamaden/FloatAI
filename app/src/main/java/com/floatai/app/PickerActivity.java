@@ -77,17 +77,15 @@ public class PickerActivity extends Activity {
         super.onActivityResult(req, result, data);
         if (req == REQ_FILES) { filesDone(); return; }
         if (req != REQ) return;
-        Uri uri = (result == RESULT_OK && data != null) ? data.getData() : null;
-        if (uri == null) { deliver(null); return; }
+        java.util.List<Uri> uris = result == RESULT_OK ? FileUtil.resultUris(data) : new java.util.ArrayList<>();
+        if (uris.isEmpty()) { deliver(null); return; }
         new Thread(() -> {
-            FileUtil.Picked p;
-            try { p = FileUtil.copy(this, uri); } catch (Exception e) { p = null; }
-            final FileUtil.Picked fp = p;
-            new Handler(Looper.getMainLooper()).post(() -> deliver(fp));
+            java.util.List<FileUtil.Picked> ps = FileUtil.copyAll(this, uris);
+            new Handler(Looper.getMainLooper()).post(() -> deliver(ps.isEmpty() ? null : ps));
         }).start();
     }
 
-    private void deliver(FileUtil.Picked p) {
+    private void deliver(java.util.List<FileUtil.Picked> p) {
         if (delivered) return;
         delivered = true;
         OverlayService s = OverlayService.instance;

@@ -19,6 +19,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Picking, copying and encoding files; shared by the floating window and the full-screen app. */
 final class FileUtil {
@@ -65,17 +67,27 @@ final class FileUtil {
 
     /** Photo pickers in order of preference: system photo picker, gallery app, generic picker. */
     static Intent[] photoIntents() {
-        Intent pickImages = Build.VERSION.SDK_INT >= 33 ? new Intent(MediaStore.ACTION_PICK_IMAGES) : null;
-        Intent gallery = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+        Intent pickImages = null;
+        if (Build.VERSION.SDK_INT >= 33) {
+            pickImages = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            try {
+                pickImages.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(20, MediaStore.getPickImagesMaxLimit()));
+            } catch (Exception ignored) { }
+        }
         Intent any = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-        return pickImages != null ? new Intent[]{pickImages, gallery, any} : new Intent[]{gallery, any};
+        any.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        Intent gallery = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+        gallery.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        return pickImages != null ? new Intent[]{pickImages, any, gallery} : new Intent[]{any, gallery};
     }
 
     static Intent[] docIntents() {
         Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         open.putExtra(Intent.EXTRA_MIME_TYPES, DOC_TYPES);
+        open.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         Intent any = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         any.putExtra(Intent.EXTRA_MIME_TYPES, DOC_TYPES);
+        any.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         return new Intent[]{open, any};
     }
 
@@ -86,8 +98,10 @@ final class FileUtil {
         System.arraycopy(DOC_TYPES, 0, types, 1, DOC_TYPES.length);
         Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         open.putExtra(Intent.EXTRA_MIME_TYPES, types);
+        open.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         Intent any = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         any.putExtra(Intent.EXTRA_MIME_TYPES, types);
+        any.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         return new Intent[]{open, any};
     }
 
@@ -102,7 +116,32 @@ final class FileUtil {
         return false;
     }
 
+    /** All URIs returned by a picker (one or several). */
+    static List<Uri> resultUris(Intent data) {
+        List<Uri> out = new ArrayList<>();
+        if (data == null) return out;
+        if (data.getClipData() != null) {
+            for (int k = 0; k < data.getClipData().getItemCount(); k++) {
+                Uri u = data.getClipData().getItemAt(k).getUri();
+                if (u != null) out.add(u);
+            }
+        }
+        if (out.isEmpty() && data.getData() != null) out.add(data.getData());
+        return out;
+    }
+
     // ---------------------------------------------------------------- copy / encode
+
+    /** Copies several picked files (replacing the previous batch). Call off the main thread. */
+    static List<Picked> copyAll(Context c, List<Uri> uris) {
+        File[] old = shareDir(c).listFiles((d, n) -> n.startsWith("picked_"));
+        if (old != null) for (File f : old) f.delete();
+        List<Picked> out = new ArrayList<>();
+        for (int i = 0; i < uris.size(); i++) {
+            try { out.add(copy(c, uris.get(i), i)); } catch (Exception ignored) { }
+        }
+        return out;
+    }
 
     static File shareDir(Context c) {
         File d = new File(c.getCacheDir(), "share");
@@ -111,7 +150,7 @@ final class FileUtil {
     }
 
     /** Copies a picked file into the app (photos are shrunk to 2400 px JPEG). Call off the main thread. */
-    static Picked copy(Context c, Uri uri) throws Exception {
+    static Picked copy(Context c, Uri uri, int index) throws Exception {
         String mime = c.getContentResolver().getType(uri);
         String name = displayName(c, uri);
         if (mime == null && name != null && name.lastIndexOf('.') >= 0) {
@@ -120,18 +159,18 @@ final class FileUtil {
         }
         if (mime == null) mime = "application/octet-stream";
         File dir = shareDir(c);
-        File[] old = dir.listFiles((d, n) -> n.startsWith("picked_"));
-        if (old != null) for (File f : old) f.delete();
+        String prefix = "picked_" + index + "_";
 
         if (mime.startsWith("image/")) {
-            File out = new File(dir, "picked_photo.jpg");
+            String shown = "photo" + (index + 1) + ".jpg";
+            File out = new File(dir, prefix + shown);
             byte[] jpg = shrinkImage(c, uri);
             try (FileOutputStream fos = new FileOutputStream(out)) { fos.write(jpg); }
-            return new Picked(out, "image/jpeg", "photo.jpg");
+            return new Picked(out, "image/jpeg", shown);
         }
         if (name == null || name.isEmpty()) name = "document";
         String safe = name.replaceAll("[^\\p{L}\\p{N}._ -]", "_");
-        File out = new File(dir, "picked_" + safe);
+        File out = new File(dir, prefix + safe);
         try (InputStream in = c.getContentResolver().openInputStream(uri);
              FileOutputStream fos = new FileOutputStream(out)) {
             byte[] buf = new byte[65536];

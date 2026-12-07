@@ -111,6 +111,15 @@ public class OverlayService extends Service {
 
     private ValueCallback<Uri[]> chooserCb;
 
+    // photo grid inside the window; system pickers hide the window while open
+    private FrameLayout content;
+    private PhotoGrid photoGrid;
+    private DocBrowser docBrowser;
+    private boolean returnAfterPicker = false;
+
+    /** Where the window was dragged, per size. Only for this session: every start uses the default spots. */
+    private final int[][] sessionPos = {{-1, -1}, {-1, -1}, {-1, -1}};
+
     /** One screenshot request. */
     private static class Job {
         boolean crop;
@@ -505,15 +514,125 @@ public class OverlayService extends Service {
         capture(j);
     }
 
-    private void openPicker(String kind) {
+    /** Opens a system screen (file picker / permission question) with the floating window out of the way. */
+    private void openSystemPicker(String kind) {
+        returnAfterPicker = returnAfterPicker || panelShown;
+        hidePanel();
         Intent i = new Intent(this, PickerActivity.class);
         i.putExtra(PickerActivity.EXTRA_KIND, kind);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);
     }
 
+    private void comeBackAfterPicker() {
+        if (returnAfterPicker) {
+            returnAfterPicker = false;
+            showPanel();
+        }
+    }
+
+    /** Photo button: the photo grid inside the window (asks for photo access the first time). */
+    private void openPhotos() {
+        if (!PhotoGrid.hasPermission(this)) {
+            openSystemPicker(PickerActivity.KIND_PERMISSION);
+            return;
+        }
+        showGrid();
+    }
+
+    /** Called by PickerActivity after the photo-access question. */
+    void onPhotoPermission(boolean granted) {
+        comeBackAfterPicker();
+        if (granted) {
+            showGrid();
+        } else {
+            toast("Without photo access, the system photo picker is used.");
+            openSystemPicker(PickerActivity.KIND_PHOTO);
+        }
+    }
+
+    private void showGrid() {
+        ensureWindows();
+        showPanel();
+        if (photoGrid == null) {
+            photoGrid = new PhotoGrid(ui, new PhotoGrid.Listener() {
+                @Override public void onPhoto(Uri uri) { hideGrid(); attachUri(uri); }
+                @Override public void onMore() { hideGrid(); openSystemPicker(PickerActivity.KIND_PHOTO); }
+                @Override public void onClose() { hideGrid(); }
+            });
+            content.addView(photoGrid, new FrameLayout.LayoutParams(-1, -1));
+        }
+        if (docBrowser != null) docBrowser.setVisibility(View.GONE);
+        photoGrid.load();
+        photoGrid.setVisibility(View.VISIBLE);
+        web.setVisibility(View.INVISIBLE);
+    }
+
+    private boolean gridShown() {
+        return (photoGrid != null && photoGrid.getVisibility() == View.VISIBLE)
+                || (docBrowser != null && docBrowser.getVisibility() == View.VISIBLE);
+    }
+
+    /** Closes the photo grid / file list and shows Gemini again. */
+    private void hideGrid() {
+        if (photoGrid != null) photoGrid.setVisibility(View.GONE);
+        if (docBrowser != null) docBrowser.setVisibility(View.GONE);
+        if (web != null) web.setVisibility(View.VISIBLE);
+    }
+
+    /** Document button: file list inside the window (needs "All files access" once). */
+    private void openDocs() {
+        if (!DocBrowser.hasAccess(this)) {
+            openSystemPicker(PickerActivity.KIND_FILES_PERMISSION);
+            return;
+        }
+        showDocs();
+    }
+
+    /** Called by PickerActivity after the file-access screen. */
+    void onFilesPermission(boolean granted) {
+        comeBackAfterPicker();
+        if (granted) {
+            showDocs();
+        } else {
+            toast("Without file access, the system file picker is used.");
+            openSystemPicker(PickerActivity.KIND_DOC);
+        }
+    }
+
+    private void showDocs() {
+        ensureWindows();
+        showPanel();
+        hideGrid();
+        if (docBrowser == null) {
+            docBrowser = new DocBrowser(ui, new DocBrowser.Listener() {
+                @Override public void onFile(File f) { hideGrid(); attachUri(Uri.fromFile(f)); }
+                @Override public void onSystemPicker() { hideGrid(); openSystemPicker(PickerActivity.KIND_DOC); }
+                @Override public void onClose() { hideGrid(); }
+            });
+            content.addView(docBrowser, new FrameLayout.LayoutParams(-1, -1));
+            docBrowser.open(null);
+        }
+        docBrowser.setVisibility(View.VISIBLE);
+        web.setVisibility(View.INVISIBLE);
+    }
+
+    /** Copies a photo from the grid and attaches it. */
+    private void attachUri(Uri uri) {
+        new Thread(() -> {
+            FileUtil.Picked p;
+            try { p = FileUtil.copy(this, uri); } catch (Exception e) { p = null; }
+            final FileUtil.Picked fp = p;
+            main.post(() -> {
+                if (fp == null) toast("Couldn't open that file.");
+                else onPicked(fp, PickerActivity.KIND_PHOTO);
+            });
+        }).start();
+    }
+
     /** Called by PickerActivity. */
     void onPicked(FileUtil.Picked p, String kind) {
+        comeBackAfterPicker();
         if (PickerActivity.KIND_CHOOSER.equals(kind)) {
             if (chooserCb != null) {
                 chooserCb.onReceiveValue(p != null ? new Uri[]{FilesProvider.uriFor(this, p.file)} : null);
@@ -579,6 +698,8 @@ public class OverlayService extends Service {
     private void ensureWindows() {
         if (bubble != null) return;
         sizeStep = Prefs.get(this).getInt(Prefs.K_SIZE, BIG);
+        Prefs.get(this).edit().remove("px_0").remove("py_0").remove("px_1").remove("py_1")
+                .remove("px_2").remove("py_2").apply(); // positions are no longer saved
         createPanel();
         createBubble();
     }
@@ -622,8 +743,8 @@ public class OverlayService extends Service {
     private final Toolbar.Actions actions = new Toolbar.Actions() {
         @Override public void shot() { OverlayService.this.shot(false); }
         @Override public void crop() { OverlayService.this.shot(true); }
-        @Override public void gallery() { openPicker(PickerActivity.KIND_PHOTO); }
-        @Override public void doc() { openPicker(PickerActivity.KIND_DOC); }
+        @Override public void gallery() { openPhotos(); }
+        @Override public void doc() { openDocs(); }
         @Override public void prompt(int index) { runPrompt(index); }
         @Override public void newChat() { web.loadUrl(WebSetup.GEMINI_URL); }
         @Override public void size() { cycleSize(); }
@@ -678,11 +799,13 @@ public class OverlayService extends Service {
                 }
                 if (chooserCb != null) chooserCb.onReceiveValue(null);
                 chooserCb = cb;
-                openPicker(PickerActivity.KIND_CHOOSER);
+                openSystemPicker(PickerActivity.KIND_CHOOSER);
                 return true;
             }
         });
-        panel.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        content = new FrameLayout(ui);
+        content.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        panel.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         web.loadUrl(WebSetup.GEMINI_URL);
 
         panel.setListener(new TouchLayout.Listener() {
@@ -693,7 +816,10 @@ public class OverlayService extends Service {
             }
             @Override public void onOutsideTouch() { setPanelFocusable(false); }
             @Override public boolean onBack() {
-                if (panelFocusable) setPanelFocusable(false); else hidePanel();
+                if (docBrowser != null && docBrowser.getVisibility() == View.VISIBLE && docBrowser.goUp()) return true;
+                if (gridShown()) hideGrid();
+                else if (panelFocusable) setPanelFocusable(false);
+                else hidePanel();
                 return true;
             }
         });
@@ -709,8 +835,10 @@ public class OverlayService extends Service {
         panelLp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
         applySizeTo(panelLp);
 
-        grip.setOnTouchListener(new DragListener(panelLp, panel, null, null, () ->
-                Prefs.get(this).edit().putInt("px_" + sizeStep, panelLp.x).putInt("py_" + sizeStep, panelLp.y).apply()));
+        grip.setOnTouchListener(new DragListener(panelLp, panel, null, null, () -> {
+            sessionPos[sizeStep][0] = panelLp.x;
+            sessionPos[sizeStep][1] = panelLp.y;
+        }));
 
         // The window always exists (so Gemini keeps answering while hidden);
         // hiding just makes it invisible and lets touches pass through.
@@ -718,7 +846,7 @@ public class OverlayService extends Service {
         wm.addView(panel, panelLp);
     }
 
-    /** Big (wide), Medium (centered), Small (top-right corner). Each remembers where you dragged it. */
+    /** Big (wide), Medium (centered), Small (top-right corner). Each remembers where you dragged it until the app closes. */
     private void applySizeTo(WindowManager.LayoutParams lp) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int W = dm.widthPixels, H = dm.heightPixels;
@@ -738,8 +866,9 @@ public class OverlayService extends Service {
         }
         lp.width = w;
         lp.height = h;
-        lp.x = Math.max(0, Math.min(W - w, Prefs.get(this).getInt("px_" + sizeStep, x)));
-        lp.y = Math.max(0, Math.min(H - dp(80), Prefs.get(this).getInt("py_" + sizeStep, y)));
+        int sx = sessionPos[sizeStep][0], sy = sessionPos[sizeStep][1];
+        lp.x = Math.max(0, Math.min(W - w, sx >= 0 ? sx : x));
+        lp.y = Math.max(0, Math.min(H - dp(80), sy >= 0 ? sy : y));
     }
 
     private void cycleSize() {
@@ -872,6 +1001,8 @@ public class OverlayService extends Service {
         try { if (panel != null) wm.removeView(panel); } catch (Exception ignored) { }
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) { }
         if (chooserCb != null) { chooserCb.onReceiveValue(null); chooserCb = null; }
+        if (photoGrid != null) { photoGrid.release(); photoGrid = null; }
+        if (docBrowser != null) { docBrowser.release(); docBrowser = null; }
         if (web != null) { web.destroy(); web = null; }
         panel = null;
         bubble = null;

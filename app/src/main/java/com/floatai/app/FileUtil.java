@@ -113,8 +113,12 @@ final class FileUtil {
     /** Copies a picked file into the app (photos are shrunk to 2400 px JPEG). Call off the main thread. */
     static Picked copy(Context c, Uri uri) throws Exception {
         String mime = c.getContentResolver().getType(uri);
-        if (mime == null) mime = "application/octet-stream";
         String name = displayName(c, uri);
+        if (mime == null && name != null && name.lastIndexOf('.') >= 0) {
+            mime = android.webkit.MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(name.substring(name.lastIndexOf('.') + 1).toLowerCase());
+        }
+        if (mime == null) mime = "application/octet-stream";
         File dir = shareDir(c);
         File[] old = dir.listFiles((d, n) -> n.startsWith("picked_"));
         if (old != null) for (File f : old) f.delete();

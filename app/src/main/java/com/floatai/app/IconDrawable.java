@@ -17,7 +17,7 @@ public class IconDrawable extends Drawable {
     // built-in
     public static final String SHOT = "shot", CROP = "crop", GALLERY = "gallery", NEW = "new",
             SIZE = "size", FULL = "full", MIN = "min", CLOSE = "close", SETTINGS = "settings",
-            FLOAT = "float", GRIP = "grip", DOC = "doc", BACK = "back";
+            FLOAT = "float", GRIP = "grip", DOC = "doc", BACK = "back", FOLDER = "folder";
     // choosable for custom prompts
     public static final String[] CUSTOM = {"star", "bolt", "book", "question", "bulb", "pencil",
             "list", "globe", "check", "sigma"};
@@ -110,6 +110,11 @@ public class IconDrawable extends Drawable {
                 p.moveTo(6, 2.5f); p.lineTo(14, 2.5f); p.lineTo(19, 7.5f); p.lineTo(19, 21.5f); p.lineTo(6, 21.5f); p.close();
                 p.moveTo(14, 2.5f); p.lineTo(14, 7.5f); p.lineTo(19, 7.5f);
                 p.moveTo(9, 12); p.lineTo(16, 12); p.moveTo(9, 15.5f); p.lineTo(16, 15.5f); p.moveTo(9, 19); p.lineTo(13, 19);
+                c.drawPath(p, stroke);
+                break;
+            case FOLDER:
+                p.moveTo(3, 6.5f); p.lineTo(9.5f, 6.5f); p.lineTo(11.5f, 8.5f); p.lineTo(21, 8.5f);
+                p.lineTo(21, 19); p.lineTo(3, 19); p.close();
                 c.drawPath(p, stroke);
                 break;
             case BACK:

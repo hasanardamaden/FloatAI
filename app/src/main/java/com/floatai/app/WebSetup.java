@@ -23,16 +23,19 @@ public final class WebSetup {
 
     public static final String GEMINI_URL = "https://gemini.google.com/app";
 
-    /** CSS for e-ink: no animations/transitions/smooth scrolling, darker text. */
+    /** CSS for e-ink, Gemini page only: animations/transitions finish instantly (1 ms, so pages that
+     *  wait for "animation finished" events still work), no smooth scrolling. */
     private static final String EINK_CSS =
-            "*,*::before,*::after{animation:none!important;transition:none!important;"
-          + "scroll-behavior:auto!important;caret-color:#000!important}"
+            "*,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;"
+          + "animation-iteration-count:1!important;transition-duration:1ms!important;"
+          + "transition-delay:0s!important;scroll-behavior:auto!important;caret-color:#000!important}"
           + "html,body{-webkit-font-smoothing:antialiased}"
           + "p,li,span,div,td,th,h1,h2,h3,h4{text-shadow:none!important}"
           + "::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#000}";
 
     private static final String INJECT_CSS_JS =
-            "(function(){if(document.getElementById('floatai-eink'))return;"
+            "(function(){if(location.hostname!=='gemini.google.com')return;"
+          + "if(document.getElementById('floatai-eink'))return;"
           + "var s=document.createElement('style');s.id='floatai-eink';"
           + "s.textContent=" + jsString(EINK_CSS) + ";"
           + "(document.head||document.documentElement).appendChild(s);})();";

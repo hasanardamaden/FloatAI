@@ -23,7 +23,22 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build
-        run: gradle --no-daemon assembleRelease
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleRelease 2>&1 | tee build.log
+
+      - name: Save build log on failure (branch build-log)
+        if: failure()
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          cp build.log /tmp/build.log
+          git checkout --orphan build-log
+          git rm -rf --cached . > /dev/null
+          cp /tmp/build.log build.log
+          git add build.log
+          git commit -m "build log"
+          git push -f origin build-log
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk FloatAI.apk

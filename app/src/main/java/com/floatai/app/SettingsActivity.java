@@ -1,0 +1,311 @@
+package com.floatai.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.webkit.CookieManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.List;
+
+public class SettingsActivity extends Activity {
+
+    private LinearLayout promptList;
+    private List<Prefs.Prompt> prompts;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        int pad = dp(16);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+        root.setBackgroundColor(Color.WHITE);
+
+        root.addView(text("Settings", 24, true));
+
+        // --- custom prompts ---
+        root.addView(label("My prompt buttons"));
+        root.addView(text("Shown on the floating toolbar. One tap can take a screenshot (or crop), "
+                + "type your prompt and send it.", 14, false));
+        promptList = new LinearLayout(this);
+        promptList.setOrientation(LinearLayout.VERTICAL);
+        root.addView(promptList);
+        prompts = Prefs.prompts(this);
+        renderPrompts();
+        Button add = button("+ Add prompt button");
+        add.setOnClickListener(v -> editPrompt(-1));
+        root.addView(add);
+
+        // --- toolbar buttons ---
+        root.addView(label("Toolbar buttons"));
+        for (String[] t : Prefs.TOOLBAR) {
+            CheckBox cb = new CheckBox(this);
+            cb.setText(t[1]);
+            cb.setTextSize(16);
+            cb.setTextColor(Color.BLACK);
+            cb.setChecked(Prefs.showButton(this, t[0]));
+            cb.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
+            cb.setOnCheckedChangeListener((x, on) -> Prefs.setShowButton(this, t[0], on));
+            cb.setCompoundDrawablePadding(dp(8));
+            root.addView(cb);
+        }
+        root.addView(text("Hide and close are always shown.", 14, false));
+
+        // --- other ---
+        root.addView(label("Other"));
+        CheckBox popup = new CheckBox(this);
+        popup.setText("Pop-up on the bubble when an answer is ready");
+        popup.setTextSize(16);
+        popup.setTextColor(Color.BLACK);
+        popup.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
+        popup.setChecked(Prefs.popup(this));
+        popup.setOnCheckedChangeListener((x, on) -> Prefs.get(this).edit().putBoolean(Prefs.K_POPUP, on).apply());
+        root.addView(popup);
+
+        LinearLayout zoomRow = new LinearLayout(this);
+        zoomRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView zl = text("Text size (%)", 16, false);
+        zoomRow.addView(zl, new LinearLayout.LayoutParams(0, -2, 1));
+        EditText zoom = new EditText(this);
+        zoom.setInputType(InputType.TYPE_CLASS_NUMBER);
+        zoom.setText(String.valueOf(Prefs.zoom(this)));
+        zoom.setEms(4);
+        zoomRow.addView(zoom);
+        Button zs = button("Save");
+        zs.setOnClickListener(v -> {
+            int z = 100;
+            try { z = Math.max(50, Math.min(250, Integer.parseInt(zoom.getText().toString().trim()))); }
+            catch (Exception ignored) { }
+            Prefs.get(this).edit().putInt(Prefs.K_ZOOM, z).apply();
+            toast("Saved");
+        });
+        zoomRow.addView(zs);
+        root.addView(zoomRow);
+
+        Button overlay = button("\"Display over other apps\" permission");
+        overlay.setOnClickListener(v -> startActivity(new Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+        root.addView(overlay);
+
+        Button signOut = button("Sign out of Google");
+        signOut.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("Sign out of Gemini in Float AI?")
+                .setPositiveButton("Sign out", (d, w) -> {
+                    CookieManager.getInstance().removeAllCookies(null);
+                    CookieManager.getInstance().flush();
+                    toast("Signed out. Restart Float AI.");
+                })
+                .setNegativeButton("Cancel", null).show());
+        root.addView(signOut);
+
+        root.addView(label("Tips"));
+        root.addView(text(
+                "• Quick Settings: pull down the panel, tap the pencil/edit icon and drag the "
+              + "\"Gemini\", \"Gemini shot\" and \"Gemini crop\" tiles in.\n"
+              + "• Bubble: tap = show/hide, long-press = screenshot, drag = move.\n"
+              + "• The first screenshot after starting asks to share the screen: choose \"Entire screen\".\n"
+              + "• Boox: long-press the Float AI icon → App optimization: don't freeze it in the background. "
+              + "Refresh mode Balanced/Fast makes scrolling answers smoother.", 15, false));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Color.WHITE);
+        sv.addView(root);
+        setContentView(sv);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        OverlayService s = OverlayService.instance;
+        if (s != null) s.reloadSettings();
+    }
+
+    // ---------------------------------------------------------------- prompts
+
+    private void renderPrompts() {
+        promptList.removeAllViews();
+        if (prompts.isEmpty()) promptList.addView(text("(none yet)", 15, false));
+        for (int i = 0; i < prompts.size(); i++) {
+            final int idx = i;
+            Prefs.Prompt p = prompts.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(8), dp(4), dp(8));
+            row.setBackground(box());
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(new IconDrawable(p.icon));
+            row.addView(iv, new LinearLayout.LayoutParams(dp(28), dp(28)));
+            String attach = p.attach == Prefs.ATTACH_SHOT ? "screenshot" : p.attach == Prefs.ATTACH_CROP ? "crop" : "no picture";
+            TextView t = text(p.name + "\n" + attach + (p.autoSend ? " · sends automatically" : " · you press send"), 15, false);
+            t.setPadding(dp(10), 0, 0, 0);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            Button edit = button("Edit");
+            edit.setOnClickListener(v -> editPrompt(idx));
+            row.addView(edit);
+            Button del = button("Delete");
+            del.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setMessage("Delete \"" + p.name + "\"?")
+                    .setPositiveButton("Delete", (d, w) -> {
+                        prompts.remove(idx);
+                        Prefs.savePrompts(this, prompts);
+                        renderPrompts();
+                    })
+                    .setNegativeButton("Cancel", null).show());
+            row.addView(del);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, dp(4), 0, dp(4));
+            promptList.addView(row, lp);
+        }
+    }
+
+    private void editPrompt(int idx) {
+        Prefs.Prompt existing = idx >= 0 ? prompts.get(idx) : null;
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(18), dp(8), dp(18), 0);
+
+        f.addView(text("Button name (short)", 14, true));
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("e.g. Translate");
+        f.addView(name);
+
+        f.addView(text("Prompt", 14, true));
+        EditText prompt = new EditText(this);
+        prompt.setMinLines(2);
+        prompt.setHint("e.g. Translate this into Turkish.");
+        f.addView(prompt);
+
+        f.addView(text("Icon", 14, true));
+        final String[] icon = {existing != null ? existing.icon : IconDrawable.CUSTOM[0]};
+        LinearLayout icons = new LinearLayout(this);
+        View[] cells = new View[IconDrawable.CUSTOM.length];
+        for (int i = 0; i < IconDrawable.CUSTOM.length; i++) {
+            final String ic = IconDrawable.CUSTOM[i];
+            FrameLayout cell = new FrameLayout(this);
+            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(new IconDrawable(ic));
+            cell.addView(iv, new FrameLayout.LayoutParams(dp(28), dp(28)));
+            cells[i] = cell;
+            cell.setOnClickListener(v -> {
+                icon[0] = ic;
+                for (View c : cells) c.setBackground(null);
+                v.setBackground(box());
+            });
+            if (ic.equals(icon[0])) cell.setBackground(box());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            icons.addView(cell, lp);
+        }
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.addView(icons);
+        f.addView(hs);
+
+        f.addView(text("Attach", 14, true));
+        RadioGroup rg = new RadioGroup(this);
+        String[] opts = {"Nothing", "Screenshot", "Crop (choose an area)"};
+        for (int i = 0; i < opts.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(opts[i]);
+            rb.setId(1000 + i);
+            rb.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
+            rg.addView(rb);
+        }
+        f.addView(rg);
+
+        CheckBox auto = new CheckBox(this);
+        auto.setText("Send automatically");
+        auto.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
+        f.addView(auto);
+
+        if (existing != null) {
+            name.setText(existing.name);
+            prompt.setText(existing.text);
+            rg.check(1000 + existing.attach);
+            auto.setChecked(existing.autoSend);
+        } else {
+            rg.check(1000 + Prefs.ATTACH_SHOT);
+            auto.setChecked(true);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(f);
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle(existing == null ? "New prompt button" : "Edit prompt button")
+                .setView(sv)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String n = name.getText().toString().trim();
+            String t = prompt.getText().toString().trim();
+            if (n.isEmpty() || t.isEmpty()) { toast("Enter a name and a prompt"); return; }
+            int attach = Math.max(0, rg.getCheckedRadioButtonId() - 1000);
+            Prefs.Prompt p = new Prefs.Prompt(n, t, icon[0], attach, auto.isChecked());
+            if (idx >= 0) prompts.set(idx, p); else prompts.add(p);
+            Prefs.savePrompts(this, prompts);
+            renderPrompts();
+            d.dismiss();
+        }));
+        d.show();
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private GradientDrawable box() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.WHITE);
+        g.setStroke(dp(2), Color.BLACK);
+        g.setCornerRadius(dp(8));
+        return g;
+    }
+
+    private TextView text(String s, int sp, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(Color.BLACK);
+        if (bold) t.setTypeface(null, Typeface.BOLD);
+        t.setPadding(0, dp(4), 0, dp(4));
+        return t;
+    }
+
+    private TextView label(String s) {
+        TextView t = text(s, 18, true);
+        t.setPadding(0, dp(20), 0, dp(4));
+        return t;
+    }
+
+    private Button button(String s) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        return b;
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+}

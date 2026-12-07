@@ -1,0 +1,86 @@
+package com.floatai.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** All saved settings. */
+public final class Prefs {
+
+    static final String K_ZOOM = "text_zoom";
+    static final String K_POPUP = "answer_popup";
+    static final String K_SIZE = "size_step";
+    static final String K_PROMPTS = "prompts";
+    static final String K_BUBBLE_X = "bubble_x", K_BUBBLE_Y = "bubble_y";
+
+    /** Built-in toolbar buttons that can be hidden: key → label. */
+    static final String[][] TOOLBAR = {
+            {IconDrawable.SHOT, "Screenshot"},
+            {IconDrawable.CROP, "Crop screenshot"},
+            {IconDrawable.GALLERY, "Photo from gallery"},
+            {IconDrawable.NEW, "New chat"},
+            {IconDrawable.SIZE, "Change size"},
+            {IconDrawable.FULL, "Full screen"},
+    };
+
+    static final int ATTACH_NONE = 0, ATTACH_SHOT = 1, ATTACH_CROP = 2;
+
+    public static class Prompt {
+        public String name, text, icon;
+        public int attach;
+        public boolean autoSend;
+
+        Prompt(String name, String text, String icon, int attach, boolean autoSend) {
+            this.name = name; this.text = text; this.icon = icon; this.attach = attach; this.autoSend = autoSend;
+        }
+    }
+
+    private Prefs() { }
+
+    static SharedPreferences get(Context c) {
+        return c.getSharedPreferences("floatai", Context.MODE_PRIVATE);
+    }
+
+    static int zoom(Context c) { return get(c).getInt(K_ZOOM, 100); }
+    static boolean popup(Context c) { return get(c).getBoolean(K_POPUP, true); }
+
+    static boolean showButton(Context c, String key) { return get(c).getBoolean("btn_" + key, true); }
+    static void setShowButton(Context c, String key, boolean on) { get(c).edit().putBoolean("btn_" + key, on).apply(); }
+
+    static List<Prompt> prompts(Context c) {
+        List<Prompt> out = new ArrayList<>();
+        String json = get(c).getString(K_PROMPTS, null);
+        if (json == null) {
+            out.add(new Prompt("Explain", "Explain this clearly and briefly.", "bulb", ATTACH_SHOT, true));
+            out.add(new Prompt("Solve", "Solve this step by step and give the final answer.", "sigma", ATTACH_CROP, true));
+            return out;
+        }
+        try {
+            JSONArray a = new JSONArray(json);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                out.add(new Prompt(o.optString("name"), o.optString("text"), o.optString("icon", "star"),
+                        o.optInt("attach", ATTACH_NONE), o.optBoolean("auto", true)));
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    static void savePrompts(Context c, List<Prompt> list) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Prompt p : list) {
+                JSONObject o = new JSONObject();
+                o.put("name", p.name); o.put("text", p.text); o.put("icon", p.icon);
+                o.put("attach", p.attach); o.put("auto", p.autoSend);
+                a.put(o);
+            }
+        } catch (Exception ignored) { }
+        get(c).edit().putString(K_PROMPTS, a.toString()).apply();
+    }
+}

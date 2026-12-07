@@ -18,10 +18,12 @@ import androidx.webkit.WebViewFeature;
 
 import java.util.Collections;
 
-/** Shared WebView setup for the floating window and the sign-in screen. */
+/** Shared WebView setup + the scripts we run inside the Gemini page. */
 public final class WebSetup {
 
     public static final String GEMINI_URL = "https://gemini.google.com/app";
+
+    public interface PageListener { void onPageFinished(WebView view, String url); }
 
     /** CSS for e-ink, Gemini page only: animations/transitions finish instantly (1 ms, so pages that
      *  wait for "animation finished" events still work), no smooth scrolling. */
@@ -29,8 +31,6 @@ public final class WebSetup {
             "*,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;"
           + "animation-iteration-count:1!important;transition-duration:1ms!important;"
           + "transition-delay:0s!important;scroll-behavior:auto!important;caret-color:#000!important}"
-          + "html,body{-webkit-font-smoothing:antialiased}"
-          + "p,li,span,div,td,th,h1,h2,h3,h4{text-shadow:none!important}"
           + "::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#000}";
 
     private static final String INJECT_CSS_JS =
@@ -40,10 +40,62 @@ public final class WebSetup {
           + "s.textContent=" + jsString(EINK_CSS) + ";"
           + "(document.head||document.documentElement).appendChild(s);})();";
 
+    /** Watches the last answer; tells the app when Gemini starts and finishes writing. */
+    static final String WATCH_JS =
+            "(function(){if(location.hostname!=='gemini.google.com'||window.__floataiWatch)return;"
+          + "window.__floataiWatch=1;var last=-1,gen=false,changed=0;"
+          + "setInterval(function(){"
+          + "var r=document.querySelectorAll('model-response');var el=r[r.length-1];"
+          + "var len=el?el.textContent.length:0,now=Date.now();"
+          + "if(len!==last){if(last>=0&&len>last){changed=now;if(!gen){gen=true;FloatAIBridge.state('start','');}}last=len;}"
+          + "else if(gen&&now-changed>2500){gen=false;"
+          + "FloatAIBridge.state('done',(el?el.textContent:'').replace(/\\s+/g,' ').trim().slice(0,90));}"
+          + "},1000);})();";
+
+    static final String IS_TYPING_JS =
+            "(function(){var a=document.activeElement;return !!a&&(a.isContentEditable"
+          + "||a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&a.type!=='file'));})()";
+
     private WebSetup() { }
 
+    /**
+     * Builds the script that pastes an attachment (optional), types the prompt (optional)
+     * and presses Send (optional). Reports back through FloatAIBridge.result(...).
+     */
+    static String composeJs(String b64, String mime, String text, boolean send) {
+        return "(function(b64,mime,text,send){var B=FloatAIBridge;"
+             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
+             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
+             + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
+             + "uploader-file-preview,.file-preview-container > *').length;}"
+             + "function sendBtn(){return document.querySelector('button.send-button')"
+             + "||document.querySelector('button[aria-label*=\"Send\" i]')"
+             + "||document.querySelector('button[aria-label*=\"G\\u00f6nder\" i]');}"
+             + "var e=ed();if(!e){B.result('noeditor');return;}"
+             + "function step2(okSend){"
+             + "if(text){e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
+             + "document.execCommand('insertText',false,text);}"
+             + "if(!send||!okSend){B.result(b64?(okSend?'attached':'unknown'):'typed');return;}"
+             + "var n=0;(function w(){var b=sendBtn();"
+             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.result('sent');return;}"
+             + "if(++n>60){B.result('nosend');return;}setTimeout(w,300);})();}"
+             + "if(!b64){step2(true);return;}"
+             + "try{var bin=atob(b64),arr=new Uint8Array(bin.length);"
+             + "for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);"
+             + "var ext=mime==='image/png'?'png':(mime==='application/pdf'?'pdf':'jpg');"
+             + "var f=new File([arr],'image.'+ext,{type:mime,lastModified:Date.now()});"
+             + "var dt=new DataTransfer();dt.items.add(f);var before=prev();e.focus();"
+             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
+             + "var n=0;(function c(){if(prev()>before){setTimeout(function(){step2(true);},500);return;}"
+             + "if(++n>20){step2(false);return;}setTimeout(c,250);})();"
+             + "}catch(err){B.result('error:'+err.message);}"
+             + "})(" + (b64 == null ? "null" : "\"" + b64 + "\"") + ","
+             + jsString(mime == null ? "image/jpeg" : mime) + ","
+             + (text == null ? "null" : jsString(text)) + "," + send + ");";
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    public static void configure(WebView w, Context ctx) {
+    public static void configure(WebView w, Context ctx, PageListener listener) {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -54,7 +106,7 @@ public final class WebSetup {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(false);
-        s.setTextZoom(MainActivity.prefs(ctx).getInt(MainActivity.K_ZOOM, 100));
+        s.setTextZoom(Prefs.zoom(ctx));
         s.setUserAgentString(chromeLikeUserAgent(s.getUserAgentString()));
 
         // Light theme only: dark mode on e-ink is slower and ghosts more.
@@ -87,7 +139,7 @@ public final class WebSetup {
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
                 if (!scheme.equals("http") && !scheme.equals("https")) return true; // intent://, etc.
                 String host = u.getHost() == null ? "" : u.getHost();
-                if (isGoogleHost(host)) return false; // stay inside the window
+                if (isGoogleHost(host)) return false; // stay inside
                 // Other links (sources Gemini cites) open in the normal browser.
                 try {
                     Intent i = new Intent(Intent.ACTION_VIEW, u);
@@ -106,6 +158,7 @@ public final class WebSetup {
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(INJECT_CSS_JS, null);
                 CookieManager.getInstance().flush();
+                if (listener != null) listener.onPageFinished(view, url);
             }
         });
     }
@@ -129,6 +182,10 @@ public final class WebSetup {
                 case '"': b.append("\\\""); break;
                 case '\\': b.append("\\\\"); break;
                 case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case ' ': b.append("\\u2028"); break;
+                case ' ': b.append("\\u2029"); break;
+                case '<': b.append("\\u003c"); break;
                 default: b.append(c);
             }
         }

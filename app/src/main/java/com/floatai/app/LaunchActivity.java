@@ -59,11 +59,23 @@ public class LaunchActivity extends Activity {
 
     private void forward(int code, Intent data) {
         Intent i = new Intent(this, OverlayService.class);
+        if (getIntent().getExtras() != null) i.putExtras(getIntent().getExtras()); // target, crop area, etc.
         i.setAction(OverlayService.ACTION_RUN);
         String a = act;
         if (data == null && (OverlayService.ACT_SHOT.equals(a) || OverlayService.ACT_CROP.equals(a))
                 && (OverlayService.instance == null || !OverlayService.instance.hasCapture())) {
-            a = OverlayService.ACT_SHOW; // permission refused: just show the window
+            // permission refused: show the floating window, or go back to the full-screen app
+            if (getIntent().getBooleanExtra(OverlayService.EXTRA_TO_SCREEN, false)) {
+                if (getIntent().getBooleanExtra(OverlayService.EXTRA_RETURN, false)) {
+                    Intent back = new Intent(this, MainActivity.class);
+                    back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(back);
+                }
+                finish();
+                overridePendingTransition(0, 0);
+                return;
+            }
+            a = OverlayService.ACT_SHOW;
         }
         i.putExtra(OverlayService.EXTRA_ACT, a);
         i.putExtra(OverlayService.EXTRA_PROMPT, prompt);

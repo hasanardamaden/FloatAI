@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -51,11 +52,14 @@ import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+/**
+ * Floating window + bubble, and the screen capture used by both the floating window
+ * and the full-screen / split-screen app.
+ */
 public class OverlayService extends Service {
 
     static final String ACTION_RUN = "run";
@@ -65,11 +69,16 @@ public class OverlayService extends Service {
     static final String EXTRA_PROMPT = "prompt";
     static final String EXTRA_CODE = "code";
     static final String EXTRA_DATA = "data";
+    /** Where a screenshot goes: the floating window (default) or the full-screen app. */
+    static final String EXTRA_TO_SCREEN = "to_screen";
+    /** Screen area to leave out of a screenshot (the app's own half in split view): int[l,t,r,b]. */
+    static final String EXTRA_EXCLUDE = "exclude";
+    /** Full-screen app stepped aside for the screenshot; bring it back afterwards. */
+    static final String EXTRA_RETURN = "return";
     static final String ACT_SHOW = "show", ACT_TOGGLE = "toggle", ACT_SHOT = "shot", ACT_CROP = "crop";
 
     private static final String CHANNEL = "floatai";
     private static final int NOTIF_ID = 1;
-    private static final long SHOT_VALID_MS = 5 * 60 * 1000;
     private static final int BIG = 0, MEDIUM = 1, SMALL = 2;
 
     static OverlayService instance;
@@ -78,7 +87,7 @@ public class OverlayService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Context ui;
 
-    // windows
+    // windows (created only when the floating window is used)
     private TextView bubble;
     private WindowManager.LayoutParams bubbleLp;
     private TouchLayout panel;
@@ -86,7 +95,6 @@ public class OverlayService extends Service {
     private LinearLayout toolbarRow;
     private WebView web;
     private TextView popup;
-    private WindowManager.LayoutParams popupLp;
     private View cropWindow;
     private boolean panelShown = false;
     private boolean panelFocusable = false;
@@ -101,10 +109,17 @@ public class OverlayService extends Service {
     private Image latestImage;
     private boolean capturing = false;
 
-    // file handling
-    private Uri pendingShot;
-    private long pendingShotTime;
     private ValueCallback<Uri[]> chooserCb;
+
+    /** One screenshot request. */
+    private static class Job {
+        boolean crop;
+        int prompt = -1;
+        boolean toScreen;
+        int[] exclude;
+        boolean ret;
+        boolean wasPanel;
+    }
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -112,6 +127,8 @@ public class OverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        ui = new ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar);
     }
 
     boolean hasCapture() { return vdisplay != null; }
@@ -124,7 +141,7 @@ public class OverlayService extends Service {
             return START_NOT_STICKY;
         }
         if (!ACTION_RUN.equals(action)) {
-            if (bubble == null) stopSelf();
+            if (bubble == null && projection == null) stopSelf();
             return START_NOT_STICKY;
         }
         Intent data = intent.getParcelableExtra(EXTRA_DATA);
@@ -137,19 +154,24 @@ public class OverlayService extends Service {
                 toast("Screen capture unavailable: " + e.getMessage());
             }
         }
-        if (bubble == null) createWindows();
 
         String act = intent.getStringExtra(EXTRA_ACT);
-        String url = intent.getStringExtra(EXTRA_URL);
-        int prompt = intent.getIntExtra(EXTRA_PROMPT, -1);
-        if (ACT_TOGGLE.equals(act)) {
+        if (ACT_SHOT.equals(act) || ACT_CROP.equals(act)) {
+            Job j = new Job();
+            j.crop = ACT_CROP.equals(act);
+            j.prompt = intent.getIntExtra(EXTRA_PROMPT, -1);
+            j.toScreen = intent.getBooleanExtra(EXTRA_TO_SCREEN, false);
+            j.exclude = intent.getIntArrayExtra(EXTRA_EXCLUDE);
+            j.ret = intent.getBooleanExtra(EXTRA_RETURN, false);
+            if (!j.toScreen) ensureWindows();
+            capture(j);
+        } else if (ACT_TOGGLE.equals(act)) {
+            ensureWindows();
             if (panelShown) hidePanel(); else showPanel();
-        } else if (ACT_SHOT.equals(act)) {
-            capture(false, prompt);
-        } else if (ACT_CROP.equals(act)) {
-            capture(true, prompt);
         } else {
+            ensureWindows();
             showPanel();
+            String url = intent.getStringExtra(EXTRA_URL);
             if (url != null && !url.equals(web.getUrl())) web.loadUrl(url);
         }
         return START_NOT_STICKY;
@@ -198,8 +220,7 @@ public class OverlayService extends Service {
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
         Point size = new Point();
-        WindowManager w = (WindowManager) getSystemService(WINDOW_SERVICE);
-        w.getDefaultDisplay().getRealSize(size);
+        wm.getDefaultDisplay().getRealSize(size);
 
         reader = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 3);
         reader.setOnImageAvailableListener(r -> {
@@ -231,34 +252,46 @@ public class OverlayService extends Service {
     }
 
     /** Asks for screen-sharing permission (once per session) through the invisible LaunchActivity. */
-    private void requestCapture(String act, int prompt) {
+    private void requestCapture(Job j) {
         Intent i = new Intent(this, LaunchActivity.class);
-        i.putExtra(EXTRA_ACT, act);
-        i.putExtra(EXTRA_PROMPT, prompt);
+        i.putExtra(EXTRA_ACT, j.crop ? ACT_CROP : ACT_SHOT);
+        i.putExtra(EXTRA_PROMPT, j.prompt);
+        i.putExtra(EXTRA_TO_SCREEN, j.toScreen);
+        i.putExtra(EXTRA_EXCLUDE, j.exclude);
+        i.putExtra(EXTRA_RETURN, j.ret);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);
     }
 
-    /** Hide our windows, wait for the e-ink screen to redraw, grab the frame. */
-    private void capture(boolean crop, int prompt) {
+    /** Hide our own windows, wait for the e-ink screen to redraw, grab the frame. */
+    private void capture(Job j) {
         if (capturing) return;
-        if (vdisplay == null) {
-            requestCapture(crop ? ACT_CROP : ACT_SHOT, prompt);
-            return;
-        }
+        if (vdisplay == null) { requestCapture(j); return; }
         capturing = true;
-        final boolean wasPanel = panelShown;
-        setPanelFocusable(false);
+        boolean hid = false;
+        j.wasPanel = panelShown;
         hidePopup();
-        bubble.setVisibility(View.INVISIBLE);
-        if (panelShown) panel.setVisibility(View.INVISIBLE);
-        synchronized (imgLock) {
-            if (latestImage != null) { latestImage.close(); latestImage = null; }
+        if (panelShown) {
+            setPanelFocusable(false);
+            panel.setVisibility(View.INVISIBLE);
+            hid = true;
         }
-        main.postDelayed(() -> grabFrame(crop, prompt, wasPanel, 0), 900);
+        if (bubble != null && bubble.getVisibility() == View.VISIBLE) {
+            bubble.setVisibility(View.INVISIBLE);
+            hid = true;
+        }
+        // If something on screen changes (we hid a window, or the app stepped aside),
+        // wait for a fresh frame; otherwise the latest frame is already the current screen.
+        boolean expectChange = hid || j.ret;
+        if (expectChange) {
+            synchronized (imgLock) {
+                if (latestImage != null) { latestImage.close(); latestImage = null; }
+            }
+        }
+        main.postDelayed(() -> grabFrame(j, 0), expectChange ? 900 : 200);
     }
 
-    private void grabFrame(boolean crop, int prompt, boolean wasPanel, int attempt) {
+    private void grabFrame(Job j, int attempt) {
         Bitmap bmp = null;
         synchronized (imgLock) {
             if (latestImage != null) {
@@ -266,34 +299,54 @@ public class OverlayService extends Service {
             }
         }
         if (bmp == null && attempt < 8) {
-            // The capture only produces frames when the screen changes; give e-ink a bit longer.
-            main.postDelayed(() -> grabFrame(crop, prompt, wasPanel, attempt + 1), 250);
+            main.postDelayed(() -> grabFrame(j, attempt + 1), 250);
             return;
         }
-        bubble.setVisibility(View.VISIBLE);
+        if (bubble != null) bubble.setVisibility(View.VISIBLE);
         if (bmp == null) {
             capturing = false;
-            restorePanel(wasPanel);
+            restorePanel(j);
+            if (j.ret) bringAppBack();
             toast("Couldn't capture the screen. Try again.");
             return;
         }
-        if (crop) {
-            showCrop(bmp, prompt, wasPanel);
+        if (j.crop) {
+            showCrop(bmp, j);
         } else {
-            restorePanel(wasPanel);
-            process(bmp, prompt);
+            restorePanel(j);
+            if (j.exclude != null) bmp = leaveOut(bmp, j.exclude);
+            process(bmp, j);
         }
     }
 
-    private void restorePanel(boolean wasPanel) {
-        if (wasPanel && panel != null) panel.setVisibility(View.VISIBLE);
+    private void restorePanel(Job j) {
+        if (j.wasPanel && panel != null) panel.setVisibility(View.VISIBLE);
+    }
+
+    /** Keeps the biggest part of the screen outside the given rectangle (split view: the other app). */
+    private static Bitmap leaveOut(Bitmap bmp, int[] ex) {
+        int W = bmp.getWidth(), H = bmp.getHeight();
+        Rect[] parts = {
+                new Rect(0, 0, W, Math.max(0, Math.min(H, ex[1]))),          // above
+                new Rect(0, Math.max(0, Math.min(H, ex[3])), W, H),          // below
+                new Rect(0, 0, Math.max(0, Math.min(W, ex[0])), H),          // left
+                new Rect(Math.max(0, Math.min(W, ex[2])), 0, W, H)};         // right
+        Rect best = null;
+        for (Rect r : parts) {
+            if (r.width() < 50 || r.height() < 50) continue;
+            if (best == null || (long) r.width() * r.height() > (long) best.width() * best.height()) best = r;
+        }
+        if (best == null) return bmp;
+        Bitmap out = Bitmap.createBitmap(bmp, best.left, best.top, best.width(), best.height());
+        bmp.recycle();
+        return out;
     }
 
     /** Encodes, then pastes into Gemini (with the prompt, if a prompt button was used). */
-    private void process(Bitmap bmp, int prompt) {
+    private void process(Bitmap bmp, Job j) {
         new Thread(() -> {
             String b64 = null;
-            File f = new File(getCacheDir(), "screenshot.jpg");
+            File f = new File(FileUtil.shareDir(this), "screenshot.jpg");
             try {
                 byte[] jpg = encodeJpeg(bmp);
                 try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(jpg); }
@@ -302,14 +355,35 @@ public class OverlayService extends Service {
             final String data = b64;
             main.post(() -> {
                 capturing = false;
-                if (data == null) { toast("Couldn't save the screenshot."); return; }
-                pendingShot = Uri.fromFile(f);
-                pendingShotTime = SystemClock.elapsedRealtime();
-                showPanel();
-                Prefs.Prompt p = promptAt(prompt);
-                compose(data, "image/jpeg", p != null ? p.text : null, p != null && p.autoSend);
+                if (data == null) { toast("Couldn't save the screenshot."); if (j.ret) bringAppBack(); return; }
+                FileUtil.setPending(this, f);
+                Prefs.Prompt p = promptAt(j.prompt);
+                deliver(j, data, "image/jpeg", "screenshot.jpg",
+                        p != null ? p.text : null, p != null && p.autoSend);
             });
         }).start();
+    }
+
+    /** Sends to the full-screen app or the floating window. */
+    private void deliver(Job j, String b64, String mime, String name, String text, boolean send) {
+        if (j.toScreen) {
+            if (j.ret) bringAppBack();
+            main.postDelayed(() -> {
+                MainActivity a = MainActivity.current;
+                if (a != null) a.compose(b64, mime, name, text, send);
+                else { ensureWindows(); showPanel(); compose(b64, mime, name, text, send); }
+            }, j.ret ? 700 : 0);
+        } else {
+            ensureWindows();
+            showPanel();
+            compose(b64, mime, name, text, send);
+        }
+    }
+
+    private void bringAppBack() {
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        startActivity(i);
     }
 
     private Bitmap imageToBitmap(Image img) {
@@ -345,7 +419,7 @@ public class OverlayService extends Service {
 
     // ---------------------------------------------------------------- crop
 
-    private void showCrop(Bitmap bmp, int prompt, boolean wasPanel) {
+    private void showCrop(Bitmap bmp, Job j) {
         FrameLayout root = new FrameLayout(ui);
         CropView cv = new CropView(ui, bmp);
         root.addView(cv, new FrameLayout.LayoutParams(-1, -1));
@@ -354,9 +428,9 @@ public class OverlayService extends Service {
         bar.setGravity(Gravity.CENTER);
         bar.setPadding(dp(8), dp(8), dp(8), dp(8));
         bar.setBackground(box(Color.WHITE, 3, 12));
-        View cancel = toolButton(IconDrawable.CLOSE, "Cancel", false);
-        View whole = toolButton(IconDrawable.FULL, "Whole screen", false);
-        View send = toolButton("check", "Send", true);
+        View cancel = Toolbar.button(ui, IconDrawable.CLOSE, "Cancel", false);
+        View whole = Toolbar.button(ui, IconDrawable.FULL, "Whole screen", false);
+        View send = Toolbar.button(ui, "check", "Send", true);
         bar.addView(cancel);
         bar.addView(whole);
         bar.addView(send);
@@ -378,20 +452,21 @@ public class OverlayService extends Service {
             closeCrop();
             bmp.recycle();
             capturing = false;
-            restorePanel(wasPanel);
+            restorePanel(j);
+            if (j.ret) bringAppBack();
         });
         whole.setOnClickListener(v -> {
             closeCrop();
-            restorePanel(wasPanel);
-            process(bmp, prompt);
+            restorePanel(j);
+            process(j.exclude != null ? leaveOut(bmp, j.exclude) : bmp, j);
         });
         send.setOnClickListener(v -> {
             Bitmap part = cv.cropped();
             if (part == null) { toast("Drag a box over the part you want first."); return; }
             closeCrop();
             bmp.recycle();
-            restorePanel(wasPanel);
-            process(part, prompt);
+            restorePanel(j);
+            process(part, j);
         });
     }
 
@@ -404,9 +479,9 @@ public class OverlayService extends Service {
 
     // ---------------------------------------------------------------- talking to the page
 
-    private void compose(String b64, String mime, String text, boolean send) {
+    private void compose(String b64, String mime, String name, String text, boolean send) {
         if (web == null) return;
-        web.evaluateJavascript(WebSetup.composeJs(b64, mime, text, send), null);
+        web.evaluateJavascript(WebSetup.composeJs(b64, mime, name, text, send), null);
     }
 
     private Prefs.Prompt promptAt(int i) {
@@ -417,66 +492,69 @@ public class OverlayService extends Service {
     private void runPrompt(int i) {
         Prefs.Prompt p = promptAt(i);
         if (p == null) return;
-        if (p.attach == Prefs.ATTACH_SHOT) capture(false, i);
-        else if (p.attach == Prefs.ATTACH_CROP) capture(true, i);
-        else compose(null, null, p.text, p.autoSend);
+        if (p.attach == Prefs.ATTACH_NONE) { compose(null, null, null, p.text, p.autoSend); return; }
+        Job j = new Job();
+        j.crop = p.attach == Prefs.ATTACH_CROP;
+        j.prompt = i;
+        capture(j);
+    }
+
+    private void shot(boolean crop) {
+        Job j = new Job();
+        j.crop = crop;
+        capture(j);
+    }
+
+    private void openPicker(String kind) {
+        Intent i = new Intent(this, PickerActivity.class);
+        i.putExtra(PickerActivity.EXTRA_KIND, kind);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
     }
 
     /** Called by PickerActivity. */
-    void onPicked(File f, String mime, boolean forChooser) {
-        if (forChooser) {
+    void onPicked(FileUtil.Picked p, String kind) {
+        if (PickerActivity.KIND_CHOOSER.equals(kind)) {
             if (chooserCb != null) {
-                chooserCb.onReceiveValue(f != null ? new Uri[]{Uri.fromFile(f)} : null);
+                chooserCb.onReceiveValue(p != null ? new Uri[]{FilesProvider.uriFor(this, p.file)} : null);
                 chooserCb = null;
             }
             return;
         }
-        if (f == null) return;
+        if (p == null) return;
+        FileUtil.setPending(this, p.file);
         new Thread(() -> {
-            String b64 = null;
-            try (FileInputStream in = new FileInputStream(f)) {
-                byte[] bytes = new byte[(int) f.length()];
-                int off = 0, n;
-                while (off < bytes.length && (n = in.read(bytes, off, bytes.length - off)) > 0) off += n;
-                b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
-            } catch (Exception ignored) { }
-            final String data = b64;
+            String b64 = FileUtil.readBase64(p.file);
             main.post(() -> {
-                if (data == null) { toast("Couldn't read that file."); return; }
+                ensureWindows();
                 showPanel();
-                compose(data, mime, null, false);
+                if (b64 == null) {
+                    toast("That file is large: tap Gemini's + → Upload, it's picked automatically.");
+                    return;
+                }
+                compose(b64, p.mime, p.name, null, false);
             });
         }).start();
-    }
-
-    private void openPicker(boolean forChooser) {
-        Intent i = new Intent(this, PickerActivity.class);
-        i.putExtra(PickerActivity.EXTRA_FOR_CHOOSER, forChooser);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(i);
     }
 
     /** Messages from the scripts running in the Gemini page. */
     private class Bridge {
         @JavascriptInterface
-        public void result(String r) {
-            main.post(() -> {
-                if ("attached".equals(r)) {
-                    toast("Added. Type your question and send.");
-                } else if ("noeditor".equals(r)) {
-                    toast("Gemini isn't ready yet. Try again in a second.");
-                } else if ("nosend".equals(r)) {
-                    toast("Couldn't press Send. Tap it yourself.");
-                } else if (r != null && (r.equals("unknown") || r.startsWith("error"))) {
-                    toast("If you don't see the picture, tap Gemini's + → Upload: it's picked automatically.");
-                }
-            });
-        }
+        public void result(String r) { main.post(() -> showResult(OverlayService.this, r)); }
 
         @JavascriptInterface
-        public void state(String kind, String snippet) {
-            main.post(() -> onAnswerState(kind, snippet));
-        }
+        public void state(String kind, String snippet) { main.post(() -> onAnswerState(kind, snippet)); }
+    }
+
+    /** Short feedback after pasting/sending; shared with the full-screen app. */
+    static void showResult(Context c, String r) {
+        String msg = null;
+        if ("attached".equals(r)) msg = "Added. Type your question and send.";
+        else if ("noeditor".equals(r)) msg = "Gemini isn't ready yet. Try again in a second.";
+        else if ("nosend".equals(r)) msg = "Couldn't press Send. Tap it yourself.";
+        else if (r != null && (r.equals("unknown") || r.startsWith("error")))
+            msg = "If you don't see it attached, tap Gemini's + → Upload: it's picked automatically.";
+        if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show();
     }
 
     private void onAnswerState(String kind, String snippet) {
@@ -492,19 +570,14 @@ public class OverlayService extends Service {
 
     // ---------------------------------------------------------------- windows
 
-    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private int dp(float v) { return Toolbar.dp(this, v); }
 
     private GradientDrawable box(int fill, int strokeDp, float radiusDp) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setStroke(dp(strokeDp), Color.BLACK);
-        g.setCornerRadius(dp(radiusDp));
-        return g;
+        return Toolbar.box(this, fill, strokeDp, radiusDp);
     }
 
-    private void createWindows() {
-        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        ui = new ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar);
+    private void ensureWindows() {
+        if (bubble != null) return;
         sizeStep = Prefs.get(this).getInt(Prefs.K_SIZE, BIG);
         createPanel();
         createBubble();
@@ -540,64 +613,26 @@ public class OverlayService extends Service {
 
         bubble.setOnTouchListener(new DragListener(bubbleLp, bubble,
                 () -> { if (panelShown) hidePanel(); else showPanel(); },
-                () -> capture(false, -1),
+                () -> shot(false),
                 () -> Prefs.get(this).edit().putInt(Prefs.K_BUBBLE_X, bubbleLp.x)
                         .putInt(Prefs.K_BUBBLE_Y, bubbleLp.y).apply()));
         wm.addView(bubble, bubbleLp);
     }
 
-    /** A toolbar button: icon (+ optional label), large enough to hit easily. */
-    private View toolButton(String icon, String label, boolean bold) {
-        LinearLayout b = new LinearLayout(ui);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(box(Color.WHITE, 2, 10));
-        int padH = label == null ? dp(9) : dp(10);
-        b.setPadding(padH, dp(6), label == null ? padH : dp(12), dp(6));
-        ImageView iv = new ImageView(ui);
-        iv.setImageDrawable(new IconDrawable(icon));
-        b.addView(iv, new LinearLayout.LayoutParams(dp(30), dp(30)));
-        if (label != null) {
-            TextView t = new TextView(ui);
-            t.setText(label);
-            t.setTextColor(Color.BLACK);
-            t.setTextSize(16);
-            t.setMaxLines(1);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            t.setMaxWidth(dp(130));
-            if (bold) t.setTypeface(null, Typeface.BOLD);
-            t.setPadding(dp(6), 0, 0, 0);
-            b.addView(t);
-        }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(50));
-        lp.setMargins(dp(3), 0, dp(3), 0);
-        b.setLayoutParams(lp);
-        return b;
-    }
-
-    private void addTool(String icon, String label, boolean bold, View.OnClickListener l) {
-        View v = toolButton(icon, label, bold);
-        v.setOnClickListener(l);
-        toolbarRow.addView(v);
-    }
-
-    private void buildToolbar() {
-        toolbarRow.removeAllViews();
-        if (Prefs.showButton(this, IconDrawable.SHOT)) addTool(IconDrawable.SHOT, null, false, v -> capture(false, -1));
-        if (Prefs.showButton(this, IconDrawable.CROP)) addTool(IconDrawable.CROP, null, false, v -> capture(true, -1));
-        if (Prefs.showButton(this, IconDrawable.GALLERY)) addTool(IconDrawable.GALLERY, null, false, v -> openPicker(false));
-        List<Prefs.Prompt> ps = Prefs.prompts(this);
-        for (int i = 0; i < ps.size(); i++) {
-            final int idx = i;
-            addTool(ps.get(i).icon, ps.get(i).name, true, v -> runPrompt(idx));
-        }
-        View gap = new View(ui);
-        toolbarRow.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
-        if (Prefs.showButton(this, IconDrawable.NEW)) addTool(IconDrawable.NEW, null, false, v -> web.loadUrl(WebSetup.GEMINI_URL));
-        if (Prefs.showButton(this, IconDrawable.SIZE)) addTool(IconDrawable.SIZE, null, false, v -> cycleSize());
-        if (Prefs.showButton(this, IconDrawable.FULL)) addTool(IconDrawable.FULL, null, false, v -> openFullScreen());
-        addTool(IconDrawable.MIN, null, false, v -> hidePanel());
-        addTool(IconDrawable.CLOSE, null, false, v -> stopSelf());
-    }
+    private final Toolbar.Actions actions = new Toolbar.Actions() {
+        @Override public void shot() { OverlayService.this.shot(false); }
+        @Override public void crop() { OverlayService.this.shot(true); }
+        @Override public void gallery() { openPicker(PickerActivity.KIND_PHOTO); }
+        @Override public void doc() { openPicker(PickerActivity.KIND_DOC); }
+        @Override public void prompt(int index) { runPrompt(index); }
+        @Override public void newChat() { web.loadUrl(WebSetup.GEMINI_URL); }
+        @Override public void size() { cycleSize(); }
+        @Override public void full() { openFullScreen(); }
+        @Override public void hide() { hidePanel(); }
+        @Override public void close() { stopSelf(); }
+        @Override public void floatMode() { }
+        @Override public void settings() { }
+    };
 
     private void createPanel() {
         panel = new TouchLayout(ui);
@@ -622,7 +657,7 @@ public class OverlayService extends Service {
         hs.addView(toolbarRow, new ViewGroup.LayoutParams(-2, -2));
         header.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
         panel.addView(header);
-        buildToolbar();
+        Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
 
         View divider = new View(ui);
         divider.setBackgroundColor(Color.BLACK);
@@ -636,16 +671,14 @@ public class OverlayService extends Service {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                boolean fresh = pendingShot != null
-                        && SystemClock.elapsedRealtime() - pendingShotTime < SHOT_VALID_MS;
-                if (fresh) {
-                    cb.onReceiveValue(new Uri[]{pendingShot});
-                    pendingShot = null;
+                Uri pending = FileUtil.takePending();
+                if (pending != null) {
+                    cb.onReceiveValue(new Uri[]{pending});
                     return true;
                 }
                 if (chooserCb != null) chooserCb.onReceiveValue(null);
                 chooserCb = cb;
-                openPicker(true);
+                openPicker(PickerActivity.KIND_CHOOSER);
                 return true;
             }
         });
@@ -730,6 +763,7 @@ public class OverlayService extends Service {
     private void showPanel() {
         hidePopup();
         if (bubble != null) bubble.setText("AI");
+        if (panel == null) return;
         if (panelShown) { panel.setVisibility(View.VISIBLE); return; }
         panelShown = true;
         panelFocusable = false;
@@ -797,15 +831,15 @@ public class OverlayService extends Service {
         popup.setPadding(dp(12), dp(10), dp(12), dp(10));
         popup.setBackground(box(Color.WHITE, 3, 12));
         popup.setOnClickListener(v -> showPanel());
-        popupLp = new WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
-        popupLp.gravity = Gravity.TOP | Gravity.START;
+        lp.gravity = Gravity.TOP | Gravity.START;
         boolean bubbleOnRight = bubbleLp.x > dm.widthPixels / 2;
-        popupLp.x = bubbleOnRight ? Math.max(0, bubbleLp.x - w - dp(8)) : bubbleLp.x + bubbleLp.width + dp(8);
-        popupLp.y = bubbleLp.y;
-        wm.addView(popup, popupLp);
+        lp.x = bubbleOnRight ? Math.max(0, bubbleLp.x - w - dp(8)) : bubbleLp.x + bubbleLp.width + dp(8);
+        lp.y = bubbleLp.y;
+        wm.addView(popup, lp);
         main.postDelayed(autoHidePopup, 12000);
     }
 
@@ -821,7 +855,7 @@ public class OverlayService extends Service {
 
     /** Called when Settings closes: rebuild the toolbar and apply text size. */
     void reloadSettings() {
-        if (toolbarRow != null) buildToolbar();
+        if (toolbarRow != null) Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
         if (web != null) web.getSettings().setTextZoom(Prefs.zoom(this));
     }
 

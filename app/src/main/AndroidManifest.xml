@@ -12,6 +12,7 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="Float AI"
+        android:resizeableActivity="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <!-- Opens Gemini full screen -->
@@ -19,7 +20,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -57,6 +58,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating assistant window shown over other apps" />
         </service>
+
+        <!-- Serves screenshots/picked files to the in-app Gemini pages -->
+        <provider
+            android:name=".FilesProvider"
+            android:authorities="com.floatai.app.files"
+            android:exported="false" />
 
         <!-- Quick Settings tiles -->
         <service

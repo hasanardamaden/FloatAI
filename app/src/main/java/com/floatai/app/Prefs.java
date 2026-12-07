@@ -23,9 +23,10 @@ public final class Prefs {
             {IconDrawable.SHOT, "Screenshot"},
             {IconDrawable.CROP, "Crop screenshot"},
             {IconDrawable.GALLERY, "Photo from gallery"},
+            {IconDrawable.DOC, "Document (PDF, Word, …)"},
             {IconDrawable.NEW, "New chat"},
-            {IconDrawable.SIZE, "Change size"},
-            {IconDrawable.FULL, "Full screen"},
+            {IconDrawable.SIZE, "Change size (floating window)"},
+            {IconDrawable.FULL, "Full screen (floating window)"},
     };
 
     static final int ATTACH_NONE = 0, ATTACH_SHOT = 1, ATTACH_CROP = 2;
@@ -49,7 +50,10 @@ public final class Prefs {
     static int zoom(Context c) { return get(c).getInt(K_ZOOM, 100); }
     static boolean popup(Context c) { return get(c).getBoolean(K_POPUP, true); }
 
-    static boolean showButton(Context c, String key) { return get(c).getBoolean("btn_" + key, true); }
+    /** Every toolbar button is on by default, except Document. */
+    static boolean showButton(Context c, String key) {
+        return get(c).getBoolean("btn_" + key, !IconDrawable.DOC.equals(key));
+    }
     static void setShowButton(Context c, String key, boolean on) { get(c).edit().putBoolean("btn_" + key, on).apply(); }
 
     static List<Prompt> prompts(Context c) {

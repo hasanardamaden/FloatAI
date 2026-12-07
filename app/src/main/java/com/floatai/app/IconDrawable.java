@@ -17,7 +17,7 @@ public class IconDrawable extends Drawable {
     // built-in
     public static final String SHOT = "shot", CROP = "crop", GALLERY = "gallery", NEW = "new",
             SIZE = "size", FULL = "full", MIN = "min", CLOSE = "close", SETTINGS = "settings",
-            FLOAT = "float", GRIP = "grip";
+            FLOAT = "float", GRIP = "grip", DOC = "doc", BACK = "back";
     // choosable for custom prompts
     public static final String[] CUSTOM = {"star", "bolt", "book", "question", "bulb", "pencil",
             "list", "globe", "check", "sigma"};
@@ -104,6 +104,16 @@ public class IconDrawable extends Drawable {
                 break;
             case GRIP:
                 p.moveTo(5, 7); p.lineTo(19, 7); p.moveTo(5, 12); p.lineTo(19, 12); p.moveTo(5, 17); p.lineTo(19, 17);
+                c.drawPath(p, stroke);
+                break;
+            case DOC:
+                p.moveTo(6, 2.5f); p.lineTo(14, 2.5f); p.lineTo(19, 7.5f); p.lineTo(19, 21.5f); p.lineTo(6, 21.5f); p.close();
+                p.moveTo(14, 2.5f); p.lineTo(14, 7.5f); p.lineTo(19, 7.5f);
+                p.moveTo(9, 12); p.lineTo(16, 12); p.moveTo(9, 15.5f); p.lineTo(16, 15.5f); p.moveTo(9, 19); p.lineTo(13, 19);
+                c.drawPath(p, stroke);
+                break;
+            case BACK:
+                p.moveTo(20, 12); p.lineTo(5, 12); p.moveTo(11, 6); p.lineTo(5, 12); p.lineTo(11, 18);
                 c.drawPath(p, stroke);
                 break;
             // ---- custom prompt icons ----

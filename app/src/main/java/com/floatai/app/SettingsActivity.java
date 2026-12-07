@@ -42,7 +42,16 @@ public class SettingsActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         root.setBackgroundColor(Color.WHITE);
 
-        root.addView(text("Settings", 24, true));
+        // top bar: back + title
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        View back = Toolbar.button(this, IconDrawable.BACK, "Back", false);
+        back.setOnClickListener(v -> finish());
+        bar.addView(back);
+        TextView title = text("Settings", 24, true);
+        title.setPadding(dp(14), 0, 0, 0);
+        bar.addView(title);
+        root.addView(bar);
 
         // --- custom prompts ---
         root.addView(label("My prompt buttons"));
@@ -70,7 +79,8 @@ public class SettingsActivity extends Activity {
             cb.setCompoundDrawablePadding(dp(8));
             root.addView(cb);
         }
-        root.addView(text("Hide and close are always shown.", 14, false));
+        root.addView(text("These apply to the floating window and to the full-screen / split-screen view. "
+                + "Hide and close are always shown.", 14, false));
 
         // --- other ---
         root.addView(label("Other"));
@@ -124,6 +134,7 @@ public class SettingsActivity extends Activity {
                 "• Quick Settings: pull down the panel, tap the pencil/edit icon and drag the "
               + "\"Gemini\", \"Gemini shot\" and \"Gemini crop\" tiles in.\n"
               + "• Bubble: tap = show/hide, long-press = screenshot, drag = move.\n"
+              + "• Split view (Boox): open Float AI in one half. Screenshot then captures only the other half.\n"
               + "• The first screenshot after starting asks to share the screen: choose \"Entire screen\".\n"
               + "• Boox: long-press the Float AI icon → App optimization: don't freeze it in the background. "
               + "Refresh mode Balanced/Fast makes scrolling answers smoother.", 15, false));

@@ -62,8 +62,8 @@ public final class WebSetup {
      * Builds the script that pastes an attachment (optional), types the prompt (optional)
      * and presses Send (optional). Reports back through FloatAIBridge.result(...).
      */
-    static String composeJs(String b64, String mime, String text, boolean send) {
-        return "(function(b64,mime,text,send){var B=FloatAIBridge;"
+    static String composeJs(String b64, String mime, String name, String text, boolean send) {
+        return "(function(b64,mime,name,text,send){var B=FloatAIBridge;"
              + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
              + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
              + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
@@ -82,8 +82,7 @@ public final class WebSetup {
              + "if(!b64){step2(true);return;}"
              + "try{var bin=atob(b64),arr=new Uint8Array(bin.length);"
              + "for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);"
-             + "var ext=mime==='image/png'?'png':(mime==='application/pdf'?'pdf':'jpg');"
-             + "var f=new File([arr],'image.'+ext,{type:mime,lastModified:Date.now()});"
+             + "var f=new File([arr],name,{type:mime,lastModified:Date.now()});"
              + "var dt=new DataTransfer();dt.items.add(f);var before=prev();e.focus();"
              + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
              + "var n=0;(function c(){if(prev()>before){setTimeout(function(){step2(true);},500);return;}"
@@ -91,6 +90,7 @@ public final class WebSetup {
              + "}catch(err){B.result('error:'+err.message);}"
              + "})(" + (b64 == null ? "null" : "\"" + b64 + "\"") + ","
              + jsString(mime == null ? "image/jpeg" : mime) + ","
+             + jsString(name == null ? "screenshot.jpg" : name) + ","
              + (text == null ? "null" : jsString(text)) + "," + send + ");";
     }
 

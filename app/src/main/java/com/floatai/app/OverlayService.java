@@ -120,16 +120,28 @@ public class OverlayService extends Service {
      * Ends when the page reports back (or after 90 s); then it's hidden as usual.
      */
     private boolean ghost = false;
-    private final Runnable ghostTimeout = () -> {
-        if (!ghost) return;
+
+    /**
+     * A share waiting for Gemini. A freshly started window's page loads in steps (and may pass
+     * through Google's sign-in check), so the script is sent again on every page load and every
+     * 3 s until it reports back; it runs only once per page.
+     */
+    private String shareJs;
+    private int shareId = 0;
+    private final Runnable shareRetry = new Runnable() {
+        @Override public void run() {
+            if (shareJs == null) return;
+            if (web != null) web.evaluateJavascript(shareJs, null);
+            main.postDelayed(this, 3000);
+        }
+    };
+    private final Runnable shareTimeout = () -> {
+        if (shareJs == null) return;
+        stopShare();
         endGhost();
         showPanel();
-        toast("Gemini didn't answer in time. Check the window.");
+        toast("Gemini didn't load in time. Check the window (are you signed in?).");
     };
-
-    /** Gemini's page has finished loading at least once; until then scripts wait in queuedJs. */
-    private boolean pageLoaded = false;
-    private String queuedJs;
 
     // photo grid inside the window; system pickers hide the window while open
     private FrameLayout content;
@@ -740,24 +752,32 @@ public class OverlayService extends Service {
             main.post(() -> {
                 if (files.isEmpty()) {
                     toast("Couldn't read the pictures.");
-                    if (ghost) endGhost();
+                    if (ghost) { endGhost(); showPanel(); }
                     return;
                 }
                 if (files.size() < paths.size()) toast("Some pictures were too large and were left out.");
                 // Quick: always send (that's the point); otherwise as the prompt is set up.
-                String js = WebSetup.shareJs(files, p != null ? p.text : null, p != null && (quick || p.autoSend));
-                if (web == null) return;
-                if (pageLoaded) web.evaluateJavascript(js, null);
-                else queuedJs = js; // runs when Gemini has loaded
+                stopShare();
+                shareJs = WebSetup.shareJs(++shareId, files, p != null ? p.text : null, p != null && (quick || p.autoSend));
+                main.post(shareRetry);
+                main.postDelayed(shareTimeout, 120_000);
             });
         }).start();
     }
 
+    private void stopShare() {
+        shareJs = null;
+        main.removeCallbacks(shareRetry);
+        main.removeCallbacks(shareTimeout);
+    }
+
     /** Messages from the scripts running in the Gemini page. */
     private class Bridge {
+        /** The shared-pictures script finished. */
         @JavascriptInterface
-        public void result(String r) {
+        public void shareResult(String r) {
             main.post(() -> {
+                stopShare();
                 if (ghost) {
                     // Background share finished: hide again if it was sent, otherwise show why.
                     endGhost();
@@ -766,6 +786,9 @@ public class OverlayService extends Service {
                 showResult(OverlayService.this, r);
             });
         }
+
+        @JavascriptInterface
+        public void result(String r) { main.post(() -> showResult(OverlayService.this, r)); }
 
         @JavascriptInterface
         public void state(String kind, String snippet) { main.post(() -> onAnswerState(kind, snippet)); }
@@ -896,12 +919,7 @@ public class OverlayService extends Service {
         web = new WebView(ui);
         WebSetup.configure(web, this, (v, url) -> {
             v.evaluateJavascript(WebSetup.WATCH_JS, null);
-            pageLoaded = true;
-            if (queuedJs != null) {
-                String js = queuedJs;
-                queuedJs = null;
-                v.evaluateJavascript(js, null);
-            }
+            if (shareJs != null) v.evaluateJavascript(shareJs, null);
         });
         web.addJavascriptInterface(new Bridge(), "FloatAIBridge");
         web.setWebChromeClient(new WebChromeClient() {
@@ -1012,12 +1030,9 @@ public class OverlayService extends Service {
         panelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         wm.updateViewLayout(panel, panelLp);
-        main.removeCallbacks(ghostTimeout);
-        main.postDelayed(ghostTimeout, 90_000);
     }
 
     private void endGhost() {
-        main.removeCallbacks(ghostTimeout);
         if (!ghost) return;
         ghost = false;
         panelLp.alpha = 1f;
@@ -1030,7 +1045,6 @@ public class OverlayService extends Service {
     private void showPanel() {
         if (ghost) {
             ghost = false;
-            main.removeCallbacks(ghostTimeout);
             panelLp.alpha = 1f;
         }
         hidePopup();
@@ -1147,10 +1161,8 @@ public class OverlayService extends Service {
         if (photoGrid != null) { photoGrid.release(); photoGrid = null; }
         if (docBrowser != null) { docBrowser.release(); docBrowser = null; }
         if (web != null) { web.destroy(); web = null; }
-        pageLoaded = false;
-        queuedJs = null;
+        stopShare();
         ghost = false;
-        main.removeCallbacks(ghostTimeout);
         panel = null;
         bubble = null;
         panelShown = false;

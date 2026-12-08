@@ -127,12 +127,14 @@ public final class WebSetup {
     }
 
     /**
-     * For pictures shared to Float AI: waits for Gemini's message box (the page may still be
-     * loading), pastes the files one after another, then types [text] (optional) and presses
-     * Send if [send]. It only sends when every picture showed up. Reports through
-     * FloatAIBridge.result(...): sent / ready / attached / unknown / nosend / noeditor.
+     * For pictures shared to Float AI. Safe to run again and again (the app re-runs it on every
+     * page load and every few seconds until it reports back): it only works on Gemini's page,
+     * runs once per page for job [id], and stops if a newer job started. Waits up to a minute for
+     * Gemini's message box, pastes the files one after another, then types [text] (optional) and
+     * presses Send if [send] (only when every picture showed up).
+     * Reports through FloatAIBridge.shareResult(...): sent / ready / attached / unknown / nosend / noeditor.
      */
-    static String shareJs(java.util.List<String[]> files, String text, boolean send) {
+    static String shareJs(int id, java.util.List<String[]> files, String text, boolean send) {
         StringBuilder arr = new StringBuilder("[");
         for (int i = 0; i < files.size(); i++) {
             String[] f = files.get(i);
@@ -141,7 +143,10 @@ public final class WebSetup {
                .append(jsString(f[2])).append(']');
         }
         arr.append(']');
-        return "(function(files,text,send){var B=FloatAIBridge;"
+        return "(function(id,files,text,send){"
+             + "if(location.hostname!=='gemini.google.com'||window.__floataiShare===id)return;"
+             + "window.__floataiShare=id;var B=FloatAIBridge;"
+             + "function live(){return window.__floataiShare===id;}"
              + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
              + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
              + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
@@ -149,10 +154,10 @@ public final class WebSetup {
              + "function sendBtn(){return document.querySelector('button.send-button')"
              + "||document.querySelector('button[aria-label*=\"Send\" i]')"
              + "||document.querySelector('button[aria-label*=\"G\\u00f6nder\" i]');}"
-             + "var tries=0;(function wait(){var e=ed();"
-             + "if(!e){if(++tries>60){B.result('noeditor');return;}setTimeout(wait,500);return;}"
+             + "var tries=0;(function wait(){if(!live())return;var e=ed();"
+             + "if(!e){if(++tries>120){B.shareResult('noeditor');return;}setTimeout(wait,500);return;}"
              + "var i=0,ok=0;"
-             + "function next(){if(i>=files.length){setTimeout(finish,500);return;}"
+             + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,500);return;}"
              + "var f=files[i++];try{var bin=atob(f[0]),a=new Uint8Array(bin.length);"
              + "for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);"
              + "var file=new File([a],f[2],{type:f[1],lastModified:Date.now()});"
@@ -161,16 +166,16 @@ public final class WebSetup {
              + "var n=0;(function c(){if(prev()>before){ok++;setTimeout(next,300);return;}"
              + "if(++n>20){setTimeout(next,300);return;}setTimeout(c,250);})();"
              + "}catch(err){next();}}"
-             + "function finish(){var all=ok===files.length;"
+             + "function finish(){if(!live())return;var all=ok===files.length;"
              + "if(text){e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
              + "document.execCommand('insertText',false,text);}"
-             + "if(!all){B.result('unknown');return;}"
-             + "if(!send){B.result(text?'ready':'attached');return;}"
+             + "if(!all){B.shareResult('unknown');return;}"
+             + "if(!send){B.shareResult(text?'ready':'attached');return;}"
              + "var n=0;(function w(){var b=sendBtn();"
-             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.result('sent');return;}"
-             + "if(++n>60){B.result('nosend');return;}setTimeout(w,300);})();}"
+             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.shareResult('sent');return;}"
+             + "if(++n>60){B.shareResult('nosend');return;}setTimeout(w,300);})();}"
              + "next();})();"
-             + "})(" + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
     }
 
     @SuppressLint("SetJavaScriptEnabled")

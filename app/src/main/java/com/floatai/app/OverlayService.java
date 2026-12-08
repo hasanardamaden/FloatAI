@@ -76,6 +76,9 @@ public class OverlayService extends Service {
     /** Full-screen app stepped aside for the screenshot; bring it back afterwards. */
     static final String EXTRA_RETURN = "return";
     static final String ACT_SHOW = "show", ACT_TOGGLE = "toggle", ACT_SHOT = "shot", ACT_CROP = "crop";
+    /** Pictures shared to Float AI (see ShareActivity). */
+    static final String ACT_SHARE = "share";
+    static final String EXTRA_FILES = "files", EXTRA_MIMES = "mimes", EXTRA_NAMES = "names";
 
     private static final String CHANNEL = "floatai";
     private static final int NOTIF_ID = 1;
@@ -110,6 +113,10 @@ public class OverlayService extends Service {
     private boolean capturing = false;
 
     private ValueCallback<Uri[]> chooserCb;
+
+    /** Gemini's page has finished loading at least once; until then scripts wait in queuedJs. */
+    private boolean pageLoaded = false;
+    private String queuedJs;
 
     // photo grid inside the window; system pickers hide the window while open
     private FrameLayout content;
@@ -174,6 +181,11 @@ public class OverlayService extends Service {
             j.ret = intent.getBooleanExtra(EXTRA_RETURN, false);
             if (!j.toScreen) ensureWindows();
             capture(j);
+        } else if (ACT_SHARE.equals(act)) {
+            ensureWindows();
+            showPanel();
+            shareFiles(intent.getStringArrayListExtra(EXTRA_FILES),
+                    intent.getStringArrayListExtra(EXTRA_MIMES), intent.getStringArrayListExtra(EXTRA_NAMES));
         } else if (ACT_TOGGLE.equals(act)) {
             ensureWindows();
             if (panelShown) hidePanel(); else showPanel();
@@ -682,6 +694,37 @@ public class OverlayService extends Service {
         }).start();
     }
 
+    /**
+     * Pictures shared to Float AI: pasted into Gemini, then the prompt chosen in Settings
+     * (if any) is typed and, if that prompt sends automatically, sent.
+     */
+    private void shareFiles(List<String> paths, List<String> mimes, List<String> names) {
+        if (paths == null || paths.isEmpty()) return;
+        Prefs.Prompt p = Prefs.sharePrompt(this);
+        new Thread(() -> {
+            List<String[]> files = new java.util.ArrayList<>();
+            long total = 0;
+            for (int k = 0; k < paths.size(); k++) {
+                File f = new File(paths.get(k));
+                if (total + f.length() > 40L * 1024 * 1024) break;
+                String b64 = FileUtil.readBase64(f);
+                if (b64 == null) continue;
+                total += f.length();
+                String mime = mimes != null && k < mimes.size() ? mimes.get(k) : "image/jpeg";
+                String name = names != null && k < names.size() ? names.get(k) : f.getName();
+                files.add(new String[]{b64, mime, name});
+            }
+            main.post(() -> {
+                if (files.isEmpty()) { toast("Couldn't read the pictures."); return; }
+                if (files.size() < paths.size()) toast("Some pictures were too large and were left out.");
+                String js = WebSetup.shareJs(files, p != null ? p.text : null, p != null && p.autoSend);
+                if (web == null) return;
+                if (pageLoaded) web.evaluateJavascript(js, null);
+                else queuedJs = js; // runs when Gemini has loaded
+            });
+        }).start();
+    }
+
     /** Messages from the scripts running in the Gemini page. */
     private class Bridge {
         @JavascriptInterface
@@ -695,6 +738,7 @@ public class OverlayService extends Service {
     static void showResult(Context c, String r) {
         String msg = null;
         if ("attached".equals(r)) msg = "Added. Type your question and send.";
+        else if ("ready".equals(r)) msg = "Added with your prompt. Press Send.";
         else if ("noeditor".equals(r)) msg = "Gemini isn't ready yet. Try again in a second.";
         else if ("nosend".equals(r)) msg = "Couldn't press Send. Tap it yourself.";
         else if (r != null && (r.equals("unknown") || r.startsWith("error")))
@@ -813,7 +857,15 @@ public class OverlayService extends Service {
         panel.addView(divider, dlp);
 
         web = new WebView(ui);
-        WebSetup.configure(web, this, (v, url) -> v.evaluateJavascript(WebSetup.WATCH_JS, null));
+        WebSetup.configure(web, this, (v, url) -> {
+            v.evaluateJavascript(WebSetup.WATCH_JS, null);
+            pageLoaded = true;
+            if (queuedJs != null) {
+                String js = queuedJs;
+                queuedJs = null;
+                v.evaluateJavascript(js, null);
+            }
+        });
         web.addJavascriptInterface(new Bridge(), "FloatAIBridge");
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -1030,6 +1082,8 @@ public class OverlayService extends Service {
         if (photoGrid != null) { photoGrid.release(); photoGrid = null; }
         if (docBrowser != null) { docBrowser.release(); docBrowser = null; }
         if (web != null) { web.destroy(); web = null; }
+        pageLoaded = false;
+        queuedJs = null;
         panel = null;
         bubble = null;
         panelShown = false;

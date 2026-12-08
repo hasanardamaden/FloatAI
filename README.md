@@ -7,6 +7,7 @@ Puts the Gemini website, signed in with **your own Google account and subscripti
 - **Shot** (or a long press on the bubble) hides the window, captures the screen and puts the picture into Gemini's message box.
   - If the picture doesn't appear, tap Gemini's **+ → Upload** and the screenshot is picked automatically.
 - **New** starts a new chat, **Size** changes the window height, **—** hides the window and **✕** quits.
+- **Share pictures to Float AI** from any app (Share → Float AI): they open in the floating window. In Settings → *Pictures shared to Float AI*, choose one of your prompt buttons to be added (and sent, if it sends automatically) with them. Snap Note's **Ask AI** button uses this to send your cut-out and your written note.
 - Pick the model (for example Neon) in Gemini's own model menu.
 - E-ink tweaks: animations and transitions are turned off, the page stays in light mode, and the window is black and white.
 

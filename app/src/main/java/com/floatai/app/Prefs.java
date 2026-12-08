@@ -17,6 +17,8 @@ public final class Prefs {
     static final String K_SIZE = "size_step";
     static final String K_PROMPTS = "prompts";
     static final String K_BUBBLE_X = "bubble_x", K_BUBBLE_Y = "bubble_y";
+    /** Name of the prompt used for pictures shared to Float AI ("" = none, just attach). */
+    static final String K_SHARE_PROMPT = "share_prompt";
 
     /** Built-in toolbar buttons that can be hidden: key → label. */
     static final String[][] TOOLBAR = {
@@ -73,6 +75,19 @@ public final class Prefs {
             }
         } catch (Exception ignored) { }
         return out;
+    }
+
+    static String sharePromptName(Context c) { return get(c).getString(K_SHARE_PROMPT, ""); }
+    static void setSharePromptName(Context c, String name) {
+        get(c).edit().putString(K_SHARE_PROMPT, name == null ? "" : name).apply();
+    }
+
+    /** The prompt chosen for shared pictures, or null (just attach them). */
+    static Prompt sharePrompt(Context c) {
+        String name = sharePromptName(c);
+        if (name.isEmpty()) return null;
+        for (Prompt p : prompts(c)) if (name.equals(p.name)) return p;
+        return null;
     }
 
     static void savePrompts(Context c, List<Prompt> list) {

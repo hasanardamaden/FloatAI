@@ -126,6 +126,53 @@ public final class WebSetup {
              + "next();})(" + arr + ");";
     }
 
+    /**
+     * For pictures shared to Float AI: waits for Gemini's message box (the page may still be
+     * loading), pastes the files one after another, then types [text] (optional) and presses
+     * Send if [send]. It only sends when every picture showed up. Reports through
+     * FloatAIBridge.result(...): sent / ready / attached / unknown / nosend / noeditor.
+     */
+    static String shareJs(java.util.List<String[]> files, String text, boolean send) {
+        StringBuilder arr = new StringBuilder("[");
+        for (int i = 0; i < files.size(); i++) {
+            String[] f = files.get(i);
+            if (i > 0) arr.append(',');
+            arr.append("[\"").append(f[0]).append("\",").append(jsString(f[1])).append(',')
+               .append(jsString(f[2])).append(']');
+        }
+        arr.append(']');
+        return "(function(files,text,send){var B=FloatAIBridge;"
+             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
+             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
+             + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
+             + "uploader-file-preview,.file-preview-container > *').length;}"
+             + "function sendBtn(){return document.querySelector('button.send-button')"
+             + "||document.querySelector('button[aria-label*=\"Send\" i]')"
+             + "||document.querySelector('button[aria-label*=\"G\\u00f6nder\" i]');}"
+             + "var tries=0;(function wait(){var e=ed();"
+             + "if(!e){if(++tries>60){B.result('noeditor');return;}setTimeout(wait,500);return;}"
+             + "var i=0,ok=0;"
+             + "function next(){if(i>=files.length){setTimeout(finish,500);return;}"
+             + "var f=files[i++];try{var bin=atob(f[0]),a=new Uint8Array(bin.length);"
+             + "for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);"
+             + "var file=new File([a],f[2],{type:f[1],lastModified:Date.now()});"
+             + "var dt=new DataTransfer();dt.items.add(file);var before=prev();e.focus();"
+             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
+             + "var n=0;(function c(){if(prev()>before){ok++;setTimeout(next,300);return;}"
+             + "if(++n>20){setTimeout(next,300);return;}setTimeout(c,250);})();"
+             + "}catch(err){next();}}"
+             + "function finish(){var all=ok===files.length;"
+             + "if(text){e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
+             + "document.execCommand('insertText',false,text);}"
+             + "if(!all){B.result('unknown');return;}"
+             + "if(!send){B.result(text?'ready':'attached');return;}"
+             + "var n=0;(function w(){var b=sendBtn();"
+             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.result('sent');return;}"
+             + "if(++n>60){B.result('nosend');return;}setTimeout(w,300);})();}"
+             + "next();})();"
+             + "})(" + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     public static void configure(WebView w, Context ctx, PageListener listener) {
         WebSettings s = w.getSettings();

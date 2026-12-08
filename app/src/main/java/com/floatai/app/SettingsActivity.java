@@ -32,6 +32,7 @@ public class SettingsActivity extends Activity {
 
     private LinearLayout promptList;
     private List<Prefs.Prompt> prompts;
+    private Button shareButton;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -65,6 +66,16 @@ public class SettingsActivity extends Activity {
         Button add = button("+ Add prompt button");
         add.setOnClickListener(v -> editPrompt(-1));
         root.addView(add);
+
+        // --- pictures shared to Float AI ---
+        root.addView(label("Pictures shared to Float AI"));
+        root.addView(text("When another app shares pictures to Float AI (Share → Float AI, or Snap Note's "
+                + "\"Ask AI\"), they open in the floating window with this prompt. If the prompt is set to "
+                + "send automatically, it's sent right away.", 14, false));
+        shareButton = button("");
+        shareButton.setOnClickListener(v -> chooseSharePrompt());
+        root.addView(shareButton);
+        updateShareButton();
 
         // --- toolbar buttons ---
         root.addView(label("Toolbar buttons"));
@@ -152,9 +163,39 @@ public class SettingsActivity extends Activity {
         if (s != null) s.reloadSettings();
     }
 
+    // ---------------------------------------------------------------- prompt for shared pictures
+
+    private void updateShareButton() {
+        if (shareButton == null) return;
+        Prefs.Prompt p = Prefs.sharePrompt(this);
+        shareButton.setText(p == null ? "Prompt: none (just attach the pictures)"
+                : "Prompt: " + p.name + (p.autoSend ? " · sends automatically" : " · you press send"));
+    }
+
+    private void chooseSharePrompt() {
+        String[] items = new String[prompts.size() + 1];
+        items[0] = "None (just attach the pictures)";
+        String current = Prefs.sharePromptName(this);
+        int checked = 0;
+        for (int i = 0; i < prompts.size(); i++) {
+            items[i + 1] = prompts.get(i).name;
+            if (prompts.get(i).name.equals(current)) checked = i + 1;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Prompt for shared pictures")
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    Prefs.setSharePromptName(this, which == 0 ? "" : prompts.get(which - 1).name);
+                    updateShareButton();
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     // ---------------------------------------------------------------- prompts
 
     private void renderPrompts() {
+        updateShareButton();
         promptList.removeAllViews();
         if (prompts.isEmpty()) promptList.addView(text("(none yet)", 15, false));
         for (int i = 0; i < prompts.size(); i++) {
@@ -178,6 +219,7 @@ public class SettingsActivity extends Activity {
             del.setOnClickListener(v -> new AlertDialog.Builder(this)
                     .setMessage("Delete \"" + p.name + "\"?")
                     .setPositiveButton("Delete", (d, w) -> {
+                        if (p.name.equals(Prefs.sharePromptName(this))) Prefs.setSharePromptName(this, "");
                         prompts.remove(idx);
                         Prefs.savePrompts(this, prompts);
                         renderPrompts();
@@ -275,6 +317,7 @@ public class SettingsActivity extends Activity {
             if (n.isEmpty() || t.isEmpty()) { toast("Enter a name and a prompt"); return; }
             int attach = Math.max(0, rg.getCheckedRadioButtonId() - 1000);
             Prefs.Prompt p = new Prefs.Prompt(n, t, icon[0], attach, auto.isChecked());
+            if (existing != null && existing.name.equals(Prefs.sharePromptName(this))) Prefs.setSharePromptName(this, n);
             if (idx >= 0) prompts.set(idx, p); else prompts.add(p);
             Prefs.savePrompts(this, prompts);
             renderPrompts();

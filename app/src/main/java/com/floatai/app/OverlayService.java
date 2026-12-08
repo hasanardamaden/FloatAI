@@ -78,7 +78,7 @@ public class OverlayService extends Service {
     static final String ACT_SHOW = "show", ACT_TOGGLE = "toggle", ACT_SHOT = "shot", ACT_CROP = "crop";
     /** Pictures shared to Float AI (see ShareActivity). */
     static final String ACT_SHARE = "share";
-    static final String EXTRA_FILES = "files", EXTRA_MIMES = "mimes", EXTRA_NAMES = "names";
+    static final String EXTRA_FILES = "files", EXTRA_MIMES = "mimes", EXTRA_NAMES = "names", EXTRA_QUICK = "quick";
 
     private static final String CHANNEL = "floatai";
     private static final int NOTIF_ID = 1;
@@ -113,6 +113,19 @@ public class OverlayService extends Service {
     private boolean capturing = false;
 
     private ValueCallback<Uri[]> chooserCb;
+
+    /**
+     * Quick (background) sharing: while pictures are pasted and sent, the window is "shown" fully
+     * transparent and untouchable, so the Gemini page runs at full speed but nobody sees it.
+     * Ends when the page reports back (or after 90 s); then it's hidden as usual.
+     */
+    private boolean ghost = false;
+    private final Runnable ghostTimeout = () -> {
+        if (!ghost) return;
+        endGhost();
+        showPanel();
+        toast("Gemini didn't answer in time. Check the window.");
+    };
 
     /** Gemini's page has finished loading at least once; until then scripts wait in queuedJs. */
     private boolean pageLoaded = false;
@@ -183,9 +196,19 @@ public class OverlayService extends Service {
             capture(j);
         } else if (ACT_SHARE.equals(act)) {
             ensureWindows();
-            showPanel();
+            boolean quick = intent.getBooleanExtra(EXTRA_QUICK, false);
+            if (quick && Prefs.sharePrompt(this) == null) {
+                quick = false;
+                toast("To ask in the background, choose a prompt in Float AI Settings → Pictures shared to Float AI.");
+            }
+            if (quick && !panelShown) {
+                startGhost();
+                if (bubble != null) bubble.setText("…");
+            } else {
+                showPanel();
+            }
             shareFiles(intent.getStringArrayListExtra(EXTRA_FILES),
-                    intent.getStringArrayListExtra(EXTRA_MIMES), intent.getStringArrayListExtra(EXTRA_NAMES));
+                    intent.getStringArrayListExtra(EXTRA_MIMES), intent.getStringArrayListExtra(EXTRA_NAMES), quick);
         } else if (ACT_TOGGLE.equals(act)) {
             ensureWindows();
             if (panelShown) hidePanel(); else showPanel();
@@ -698,7 +721,7 @@ public class OverlayService extends Service {
      * Pictures shared to Float AI: pasted into Gemini, then the prompt chosen in Settings
      * (if any) is typed and, if that prompt sends automatically, sent.
      */
-    private void shareFiles(List<String> paths, List<String> mimes, List<String> names) {
+    private void shareFiles(List<String> paths, List<String> mimes, List<String> names, boolean quick) {
         if (paths == null || paths.isEmpty()) return;
         Prefs.Prompt p = Prefs.sharePrompt(this);
         new Thread(() -> {
@@ -715,9 +738,14 @@ public class OverlayService extends Service {
                 files.add(new String[]{b64, mime, name});
             }
             main.post(() -> {
-                if (files.isEmpty()) { toast("Couldn't read the pictures."); return; }
+                if (files.isEmpty()) {
+                    toast("Couldn't read the pictures.");
+                    if (ghost) endGhost();
+                    return;
+                }
                 if (files.size() < paths.size()) toast("Some pictures were too large and were left out.");
-                String js = WebSetup.shareJs(files, p != null ? p.text : null, p != null && p.autoSend);
+                // Quick: always send (that's the point); otherwise as the prompt is set up.
+                String js = WebSetup.shareJs(files, p != null ? p.text : null, p != null && (quick || p.autoSend));
                 if (web == null) return;
                 if (pageLoaded) web.evaluateJavascript(js, null);
                 else queuedJs = js; // runs when Gemini has loaded
@@ -728,7 +756,16 @@ public class OverlayService extends Service {
     /** Messages from the scripts running in the Gemini page. */
     private class Bridge {
         @JavascriptInterface
-        public void result(String r) { main.post(() -> showResult(OverlayService.this, r)); }
+        public void result(String r) {
+            main.post(() -> {
+                if (ghost) {
+                    // Background share finished: hide again if it was sent, otherwise show why.
+                    endGhost();
+                    if (!"sent".equals(r)) showPanel();
+                }
+                showResult(OverlayService.this, r);
+            });
+        }
 
         @JavascriptInterface
         public void state(String kind, String snippet) { main.post(() -> onAnswerState(kind, snippet)); }
@@ -967,7 +1004,35 @@ public class OverlayService extends Service {
         startActivity(i);
     }
 
+    private void startGhost() {
+        if (panel == null || panelShown || ghost) return;
+        ghost = true;
+        panel.setVisibility(View.VISIBLE);
+        panelLp.alpha = 0f;
+        panelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        wm.updateViewLayout(panel, panelLp);
+        main.removeCallbacks(ghostTimeout);
+        main.postDelayed(ghostTimeout, 90_000);
+    }
+
+    private void endGhost() {
+        main.removeCallbacks(ghostTimeout);
+        if (!ghost) return;
+        ghost = false;
+        panelLp.alpha = 1f;
+        if (panel != null && !panelShown) {
+            panel.setVisibility(View.GONE);
+            wm.updateViewLayout(panel, panelLp);
+        }
+    }
+
     private void showPanel() {
+        if (ghost) {
+            ghost = false;
+            main.removeCallbacks(ghostTimeout);
+            panelLp.alpha = 1f;
+        }
         hidePopup();
         if (bubble != null) bubble.setText("AI");
         if (panel == null) return;
@@ -1084,6 +1149,8 @@ public class OverlayService extends Service {
         if (web != null) { web.destroy(); web = null; }
         pageLoaded = false;
         queuedJs = null;
+        ghost = false;
+        main.removeCallbacks(ghostTimeout);
         panel = null;
         bubble = null;
         panelShown = false;

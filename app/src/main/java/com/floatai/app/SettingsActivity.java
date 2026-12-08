@@ -71,7 +71,8 @@ public class SettingsActivity extends Activity {
         root.addView(label("Pictures shared to Float AI"));
         root.addView(text("When another app shares pictures to Float AI (Share → Float AI, or Snap Note's "
                 + "\"Ask AI\"), they open in the floating window with this prompt. If the prompt is set to "
-                + "send automatically, it's sent right away.", 14, false));
+                + "send automatically, it's sent right away. Snap Note's \"Quick AI\" always sends it in the "
+                + "background: the window stays hidden and the AI bubble shows ✓ when the answer is ready.", 14, false));
         shareButton = button("");
         shareButton.setOnClickListener(v -> chooseSharePrompt());
         root.addView(shareButton);

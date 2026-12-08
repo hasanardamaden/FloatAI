@@ -18,6 +18,9 @@ import java.util.List;
  */
 public class ShareActivity extends Activity {
 
+    /** Extra for senders: true = ask in the background (window stays hidden; the bubble shows ✓ when answered). */
+    public static final String EXTRA_QUICK = "com.floatai.app.extra.QUICK";
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -35,8 +38,10 @@ public class ShareActivity extends Activity {
             close();
             return;
         }
-        Toast.makeText(this, uris.size() == 1 ? "Sending to Gemini…" : "Sending " + uris.size() + " pictures to Gemini…",
-                Toast.LENGTH_SHORT).show();
+        boolean quick = getIntent().getBooleanExtra(EXTRA_QUICK, false);
+        Toast.makeText(this, quick ? "Asking Gemini in the background. The AI bubble shows ✓ when the answer is ready."
+                        : uris.size() == 1 ? "Sending to Gemini…" : "Sending " + uris.size() + " pictures to Gemini…",
+                quick ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
         // Copy while this screen is open: the permission to read the pictures lasts only that long.
         new Thread(() -> {
             List<FileUtil.Picked> ps = FileUtil.copyAll(this, uris);
@@ -56,6 +61,7 @@ public class ShareActivity extends Activity {
                     i.putStringArrayListExtra(OverlayService.EXTRA_FILES, paths);
                     i.putStringArrayListExtra(OverlayService.EXTRA_MIMES, mimes);
                     i.putStringArrayListExtra(OverlayService.EXTRA_NAMES, names);
+                    i.putExtra(OverlayService.EXTRA_QUICK, quick);
                     try {
                         startForegroundService(i);
                     } catch (Exception e) {

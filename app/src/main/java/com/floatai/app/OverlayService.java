@@ -139,8 +139,26 @@ public class OverlayService extends Service {
         if (shareJs == null) return;
         stopShare();
         endGhost();
+        quickShown = false;
+        quickJob = false;
         showPanel();
         toast("Gemini didn't load in time. Check the window (are you signed in?).");
+    };
+
+    /**
+     * Gemini's page has loaded while the window was on screen at least once. Until then, a
+     * quick share shows the window: a page that starts loading hidden may never get ready.
+     */
+    private boolean geminiReady = false;
+    /** The current share is a quick (background) one. */
+    private boolean quickJob = false;
+    /** The window was shown only for a quick share; hide it again once the question is sent. */
+    private boolean quickShown = false;
+    /** A background share that takes too long: show the window until it's sent. */
+    private final Runnable ghostFallback = () -> {
+        if (!ghost || shareJs == null) return;
+        showQuickWindow();
+        toast("Gemini is slow: showing it until your question is sent.");
     };
 
     // photo grid inside the window; system pickers hide the window while open
@@ -213,9 +231,19 @@ public class OverlayService extends Service {
                 quick = false;
                 toast("To ask in the background, choose a prompt in Float AI Settings → Pictures shared to Float AI.");
             }
+            quickJob = quick;
+            quickShown = false;
             if (quick && !panelShown) {
-                startGhost();
-                if (bubble != null) bubble.setText("…");
+                if (geminiReady) {
+                    // Gemini is loaded: work invisibly.
+                    startGhost();
+                    if (bubble != null) bubble.setText("…");
+                    main.postDelayed(ghostFallback, 20_000);
+                } else {
+                    // Fresh start: show Gemini while it loads, hide it once the question is sent.
+                    showQuickWindow();
+                    toast("Starting Gemini… the window closes by itself once your question is sent.");
+                }
             } else {
                 showPanel();
             }
@@ -769,6 +797,13 @@ public class OverlayService extends Service {
         shareJs = null;
         main.removeCallbacks(shareRetry);
         main.removeCallbacks(shareTimeout);
+        main.removeCallbacks(ghostFallback);
+    }
+
+    /** Shows the window for a quick share; it hides again by itself once the question is sent. */
+    private void showQuickWindow() {
+        showPanel();
+        quickShown = true;
     }
 
     /** Messages from the scripts running in the Gemini page. */
@@ -778,11 +813,22 @@ public class OverlayService extends Service {
         public void shareResult(String r) {
             main.post(() -> {
                 stopShare();
+                boolean sent = "sent".equals(r);
+                if ("sent".equals(r) || "ready".equals(r) || "attached".equals(r)) geminiReady = true;
                 if (ghost) {
                     // Background share finished: hide again if it was sent, otherwise show why.
                     endGhost();
-                    if (!"sent".equals(r)) showPanel();
+                    if (!sent) showPanel();
+                } else if (quickShown) {
+                    // Shown only while Gemini loaded: hide it again (unless it failed).
+                    quickShown = false;
+                    if (sent) hidePanel();
                 }
+                if (sent && quickJob && !panelShown && bubble != null) {
+                    bubble.setText("…");
+                    toast("Sent. The bubble shows ✓ when the answer is ready.");
+                }
+                quickJob = false;
                 showResult(OverlayService.this, r);
             });
         }
@@ -919,6 +965,7 @@ public class OverlayService extends Service {
         web = new WebView(ui);
         WebSetup.configure(web, this, (v, url) -> {
             v.evaluateJavascript(WebSetup.WATCH_JS, null);
+            if (panelShown && !ghost && url != null && url.contains("gemini.google.com")) geminiReady = true;
             if (shareJs != null) v.evaluateJavascript(shareJs, null);
         });
         web.addJavascriptInterface(new Bridge(), "FloatAIBridge");
@@ -943,6 +990,7 @@ public class OverlayService extends Service {
 
         panel.setListener(new TouchLayout.Listener() {
             @Override public void onInsideTouch() {
+                quickShown = false; // you're using the window: it stays open
                 setPanelFocusable(true);
                 // If the tap landed in a text field, make sure the keyboard comes up.
                 main.postDelayed(() -> maybeShowKeyboard(), 350);
@@ -1060,6 +1108,7 @@ public class OverlayService extends Service {
     }
 
     private void hidePanel() {
+        quickShown = false;
         if (!panelShown) return;
         hideKeyboard();
         panelShown = false;
@@ -1163,6 +1212,9 @@ public class OverlayService extends Service {
         if (web != null) { web.destroy(); web = null; }
         stopShare();
         ghost = false;
+        geminiReady = false;
+        quickShown = false;
+        quickJob = false;
         panel = null;
         bubble = null;
         panelShown = false;

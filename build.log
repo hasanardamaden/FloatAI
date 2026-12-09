@@ -1,0 +1,265 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.7/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:mergeReleaseNativeLibs NO-SOURCE
+> Task :app:stripReleaseDebugSymbols NO-SOURCE
+> Task :app:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:checkReleaseDuplicateClasses
+> Task :app:javaPreCompileRelease
+> Task :app:generateReleaseResValues
+> Task :app:checkReleaseAarMetadata
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:generateReleaseResources
+> Task :app:packageReleaseResources
+> Task :app:mergeReleaseResources
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease
+> Task :app:parseReleaseLocalResources
+> Task :app:processReleaseMainManifest
+> Task :app:processReleaseManifest
+> Task :app:desugarReleaseFileDependencies
+> Task :app:mergeReleaseStartupProfile
+> Task :app:mergeReleaseArtProfile
+> Task :app:mergeReleaseShaders
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets
+> Task :app:processReleaseManifestForPackage
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:processReleaseJavaRes NO-SOURCE
+> Task :app:collectReleaseDependencies
+> Task :app:processReleaseResources
+> Task :app:sdkReleaseDependencyData
+> Task :app:mergeReleaseJavaResource
+> Task :app:mergeExtDexRelease
+
+> Task :app:compileReleaseJavaWithJavac FAILED
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:194: error: <identifier> expected
+        arr.append(']');
+                  ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:194: error: illegal start of type
+        arr.append(']');
+                   ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:195: error: illegal start of type
+        return "(function(id,files,text,send){"
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:227: error: <identifier> expected
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+                         ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:227: error: <identifier> expected
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+                                     ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:227: error: <identifier> expected
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+                                                   ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:227: error: invalid method declaration; return type required
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+                                                                       ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:227: error: <identifier> expected
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+                                                                                    ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:227: error: ';' expected
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+                                                                                     ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:231: error: class, interface, enum, or record expected
+    public static void configure(WebView w, Context ctx, PageListener listener) {
+                  ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:233: error: class, interface, enum, or record expected
+        s.setJavaScriptEnabled(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:234: error: class, interface, enum, or record expected
+        s.setDomStorageEnabled(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:235: error: class, interface, enum, or record expected
+        s.setDatabaseEnabled(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:236: error: class, interface, enum, or record expected
+        s.setMediaPlaybackRequiresUserGesture(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:237: error: class, interface, enum, or record expected
+        s.setSupportMultipleWindows(false);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:238: error: class, interface, enum, or record expected
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:239: error: class, interface, enum, or record expected
+        s.setLoadWithOverviewMode(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:240: error: class, interface, enum, or record expected
+        s.setUseWideViewPort(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:241: error: class, interface, enum, or record expected
+        s.setBuiltInZoomControls(false);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:242: error: class, interface, enum, or record expected
+        s.setTextZoom(Prefs.zoom(ctx));
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:243: error: class, interface, enum, or record expected
+        s.setUserAgentString(chromeLikeUserAgent(s.getUserAgentString()));
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:246: error: class, interface, enum, or record expected
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:248: error: class, interface, enum, or record expected
+        }
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:252: error: class, interface, enum, or record expected
+        }
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:256: error: class, interface, enum, or record expected
+        }
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:259: error: class, interface, enum, or record expected
+        cm.setAcceptCookie(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:260: error: class, interface, enum, or record expected
+        cm.setAcceptThirdPartyCookies(w, true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:262: error: class, interface, enum, or record expected
+        w.setBackgroundColor(Color.WHITE);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:263: error: class, interface, enum, or record expected
+        w.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:264: error: class, interface, enum, or record expected
+        w.setScrollbarFadingEnabled(false);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:265: error: class, interface, enum, or record expected
+        w.setVerticalScrollBarEnabled(true);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:266: error: class, interface, enum, or record expected
+        w.setHorizontalScrollBarEnabled(false);
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:268: error: class, interface, enum, or record expected
+        w.setWebViewClient(new WebViewClient() {
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:270: error: class, interface, enum, or record expected
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                   ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:272: error: class, interface, enum, or record expected
+                String scheme = u.getScheme() == null ? "" : u.getScheme();
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:273: error: class, interface, enum, or record expected
+                if (!scheme.equals("http") && !scheme.equals("https")) return true; // intent://, etc.
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:274: error: class, interface, enum, or record expected
+                String host = u.getHost() == null ? "" : u.getHost();
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:275: error: class, interface, enum, or record expected
+                if (isGoogleHost(host)) return false; // stay inside
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:277: error: class, interface, enum, or record expected
+                try {
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:279: error: class, interface, enum, or record expected
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:280: error: class, interface, enum, or record expected
+                    view.getContext().startActivity(i);
+                    ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:281: error: class, interface, enum, or record expected
+                } catch (Exception ignored) { }
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:283: error: class, interface, enum, or record expected
+            }
+            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:286: error: class, interface, enum, or record expected
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                   ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:288: error: class, interface, enum, or record expected
+            }
+            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:291: error: class, interface, enum, or record expected
+            public void onPageFinished(WebView view, String url) {
+                   ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:293: error: class, interface, enum, or record expected
+                CookieManager.getInstance().flush();
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:294: error: class, interface, enum, or record expected
+                if (listener != null) listener.onPageFinished(view, url);
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:295: error: class, interface, enum, or record expected
+            }
+            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:297: error: class, interface, enum, or record expected
+    }
+    ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:303: error: class, interface, enum, or record expected
+    }
+    ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:308: error: class, interface, enum, or record expected
+        return ua.replace("; wv)", ")").replaceAll("Version/\\d+(\\.\\d+)* ", "");
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:309: error: class, interface, enum, or record expected
+    }
+    ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:313: error: class, interface, enum, or record expected
+        for (char c : s.toCharArray()) {
+        ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:315: error: class, interface, enum, or record expected
+                case '"': b.append("\\\""); break;
+                                            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:316: error: class, interface, enum, or record expected
+                case '\\': b.append("\\\\"); break;
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:316: error: class, interface, enum, or record expected
+                case '\\': b.append("\\\\"); break;
+                                             ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:317: error: class, interface, enum, or record expected
+                case '\n': b.append("\\n"); break;
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:317: error: class, interface, enum, or record expected
+                case '\n': b.append("\\n"); break;
+                                            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:318: error: class, interface, enum, or record expected
+                case '\r': b.append("\\r"); break;
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:318: error: class, interface, enum, or record expected
+                case '\r': b.append("\\r"); break;
+                                            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:319: error: class, interface, enum, or record expected
+                case ' ': b.append("\\u2028"); break;
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:319: error: class, interface, enum, or record expected
+                case ' ': b.append("\\u2028"); break;
+                                               ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:320: error: class, interface, enum, or record expected
+                case ' ': b.append("\\u2029"); break;
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:320: error: class, interface, enum, or record expected
+                case ' ': b.append("\\u2029"); break;
+                                               ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:321: error: class, interface, enum, or record expected
+                case '<': b.append("\\u003c"); break;
+                ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:321: error: class, interface, enum, or record expected
+                case '<': b.append("\\u003c"); break;
+                                               ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:322: error: class, interface, enum, or record expected
+                default: b.append(c);
+                       ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:323: error: class, interface, enum, or record expected
+            }
+            ^
+/home/runner/work/FloatAI/FloatAI/app/src/main/java/com/floatai/app/WebSetup.java:326: error: class, interface, enum, or record expected
+    }
+    ^
+70 errors
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796774479747.json
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileReleaseJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+> Run with --scan to get full insights.
+
+BUILD FAILED in 18s
+28 actionable tasks: 28 executed

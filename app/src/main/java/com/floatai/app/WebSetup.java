@@ -191,41 +191,6 @@ public final class WebSetup {
              + "next();})();"
              + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
     }
-        arr.append(']');
-        return "(function(id,files,text,send){"
-             + "if(location.hostname!=='gemini.google.com'||window.__floataiShare===id)return;"
-             + "window.__floataiShare=id;var B=FloatAIBridge;"
-             + "function live(){return window.__floataiShare===id;}"
-             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
-             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
-             + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
-             + "uploader-file-preview,.file-preview-container > *').length;}"
-             + "function sendBtn(){return document.querySelector('button.send-button')"
-             + "||document.querySelector('button[aria-label*=\"Send\" i]')"
-             + "||document.querySelector('button[aria-label*=\"G\\u00f6nder\" i]');}"
-             + "var tries=0;(function wait(){if(!live())return;var e=ed();"
-             + "if(!e){if(++tries>120){B.shareResult('noeditor');return;}setTimeout(wait,500);return;}"
-             + "var i=0,ok=0;"
-             + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,500);return;}"
-             + "var f=files[i++];try{var bin=atob(f[0]),a=new Uint8Array(bin.length);"
-             + "for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);"
-             + "var file=new File([a],f[2],{type:f[1],lastModified:Date.now()});"
-             + "var dt=new DataTransfer();dt.items.add(file);var before=prev();e.focus();"
-             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
-             + "var n=0;(function c(){if(prev()>before){ok++;setTimeout(next,300);return;}"
-             + "if(++n>20){setTimeout(next,300);return;}setTimeout(c,250);})();"
-             + "}catch(err){next();}}"
-             + "function finish(){if(!live())return;var all=ok===files.length;"
-             + "if(text){e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
-             + "document.execCommand('insertText',false,text);}"
-             + "if(!all){B.shareResult('unknown');return;}"
-             + "if(!send){B.shareResult(text?'ready':'attached');return;}"
-             + "var n=0;(function w(){var b=sendBtn();"
-             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.shareResult('sent');return;}"
-             + "if(++n>60){B.shareResult('nosend');return;}setTimeout(w,300);})();}"
-             + "next();})();"
-             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     public static void configure(WebView w, Context ctx, PageListener listener) {

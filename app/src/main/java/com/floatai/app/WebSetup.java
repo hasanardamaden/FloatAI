@@ -129,9 +129,13 @@ public final class WebSetup {
     /**
      * For pictures shared to Float AI. Safe to run again and again (the app re-runs it on every
      * page load and every few seconds until it reports back): it only works on Gemini's page,
-     * runs once per page for job [id], and stops if a newer job started. Waits up to a minute for
-     * Gemini's message box, pastes the files one after another, then types [text] (optional) and
-     * presses Send if [send] (only when every picture showed up).
+     * runs once per page for job [id], and stops if a newer job started.
+     * 1. Waits (up to a minute) until the page has finished loading and the message box has
+     *    stayed the same for 1.5 s: pictures pasted while Gemini is still starting are lost.
+     * 2. Pastes the files one after another; a picture that doesn't show up within 8 s is pasted
+     *    again (up to 3 tries).
+     * 3. Types [text] (optional) and, if [send] and every picture showed up, presses Send as soon
+     *    as Gemini allows it (it waits for uploads; up to 90 s).
      * Reports through FloatAIBridge.shareResult(...): sent / ready / attached / unknown / nosend / noeditor.
      */
     static String shareJs(int id, java.util.List<String[]> files, String text, boolean send) {
@@ -142,6 +146,51 @@ public final class WebSetup {
             arr.append("[\"").append(f[0]).append("\",").append(jsString(f[1])).append(',')
                .append(jsString(f[2])).append(']');
         }
+        arr.append(']');
+        return "(function(id,files,text,send){"
+             + "if(location.hostname!=='gemini.google.com'||window.__floataiShare===id)return;"
+             + "window.__floataiShare=id;var B=FloatAIBridge;"
+             + "function live(){return window.__floataiShare===id;}"
+             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
+             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
+             // Attachment previews: the known ones anywhere, plus pictures/previews in the message area.
+             + "function prev(){var n=document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
+             + "uploader-file-preview,.file-preview-container > *').length;var e=ed();"
+             + "var box=e&&e.closest('input-area-v2,input-container,.input-area,.input-area-container,fieldset,form');"
+             + "if(box)n+=box.querySelectorAll('img,[class*=\"file-preview\"],[class*=\"attachment\"]').length;return n;}"
+             + "function sendBtn(){return document.querySelector('button.send-button')"
+             + "||document.querySelector('button[aria-label*=\"Send\" i]')"
+             + "||document.querySelector('button[aria-label*=\"G\\u00f6nder\" i]');}"
+             + "function blob(f){var bin=atob(f[0]),a=new Uint8Array(bin.length);"
+             + "for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);"
+             + "return new File([a],f[2],{type:f[1],lastModified:Date.now()});}"
+             + "var tries=0,last=null,stable=0;"
+             + "(function wait(){if(!live())return;var e=ed();"
+             + "if(e&&e===last&&document.readyState==='complete')stable++;else{stable=0;last=e;}"
+             + "if(stable<3){if(++tries>120){B.shareResult('noeditor');return;}setTimeout(wait,500);return;}"
+             + "var i=0,ok=0;"
+             + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,600);return;}"
+             + "var file;try{file=blob(files[i++]);}catch(err){next();return;}paste(file,1);}"
+             + "function paste(file,attempt){if(!live())return;var e=ed();"
+             + "if(!e){setTimeout(function(){paste(file,attempt);},500);return;}"
+             + "var before=prev();"
+             + "try{var dt=new DataTransfer();dt.items.add(file);e.focus();"
+             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
+             + "}catch(err){next();return;}"
+             + "var n=0;(function c(){if(!live())return;if(prev()>before){ok++;setTimeout(next,400);return;}"
+             + "if(++n>32){if(attempt<3)paste(file,attempt+1);else setTimeout(next,300);return;}"
+             + "setTimeout(c,250);})();}"
+             + "function finish(){if(!live())return;var all=ok===files.length,e=ed();"
+             + "if(text&&e){e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
+             + "document.execCommand('insertText',false,text);}"
+             + "if(!all){B.shareResult('unknown');return;}"
+             + "if(!send){B.shareResult(text?'ready':'attached');return;}"
+             + "var n=0;(function w(){if(!live())return;var b=sendBtn();"
+             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.shareResult('sent');return;}"
+             + "if(++n>300){B.shareResult('nosend');return;}setTimeout(w,300);})();}"
+             + "next();})();"
+             + "})(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+    }
         arr.append(']');
         return "(function(id,files,text,send){"
              + "if(location.hostname!=='gemini.google.com'||window.__floataiShare===id)return;"

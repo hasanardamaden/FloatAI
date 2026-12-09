@@ -128,6 +128,8 @@ public class OverlayService extends Service {
      */
     private String shareJs;
     private int shareId = 0;
+    /** The window's page has finished loading at least once (before that, scripts wait for it). */
+    private boolean pageDone = false;
     private final Runnable shareRetry = new Runnable() {
         @Override public void run() {
             if (shareJs == null) return;
@@ -787,8 +789,9 @@ public class OverlayService extends Service {
                 // Quick: always send (that's the point); otherwise as the prompt is set up.
                 stopShare();
                 shareJs = WebSetup.shareJs(++shareId, files, p != null ? p.text : null, p != null && (quick || p.autoSend));
-                main.post(shareRetry);
-                main.postDelayed(shareTimeout, 120_000);
+                // A page that's still loading gets the script when it finishes (see createPanel).
+                if (pageDone) main.post(shareRetry);
+                main.postDelayed(shareTimeout, 180_000);
             });
         }).start();
     }
@@ -962,11 +965,17 @@ public class OverlayService extends Service {
         dlp.setMargins(0, dp(5), 0, dp(2));
         panel.addView(divider, dlp);
 
+        pageDone = false;
         web = new WebView(ui);
         WebSetup.configure(web, this, (v, url) -> {
             v.evaluateJavascript(WebSetup.WATCH_JS, null);
             if (panelShown && !ghost && url != null && url.contains("gemini.google.com")) geminiReady = true;
-            if (shareJs != null) v.evaluateJavascript(shareJs, null);
+            pageDone = true;
+            if (shareJs != null) {
+                v.evaluateJavascript(shareJs, null);
+                main.removeCallbacks(shareRetry);
+                main.postDelayed(shareRetry, 3000);
+            }
         });
         web.addJavascriptInterface(new Bridge(), "FloatAIBridge");
         web.setWebChromeClient(new WebChromeClient() {

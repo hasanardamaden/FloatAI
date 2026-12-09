@@ -850,6 +850,7 @@ public class OverlayService extends Service {
         else if ("ready".equals(r)) msg = "Added with your prompt. Press Send.";
         else if ("noeditor".equals(r)) msg = "Gemini isn't ready yet. Try again in a second.";
         else if ("nosend".equals(r)) msg = "Couldn't press Send. Tap it yourself.";
+        else if ("notext".equals(r)) msg = "Couldn't put the prompt in. Type it and press Send.";
         else if (r != null && (r.equals("unknown") || r.startsWith("error")))
             msg = "If you don't see it attached, tap Gemini's + → Upload: it's picked automatically.";
         if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show();
@@ -859,10 +860,16 @@ public class OverlayService extends Service {
         if (bubble == null) return;
         if ("start".equals(kind)) {
             if (!panelShown) bubble.setText("…");
+        } else if ("progress".equals(kind)) {
+            // Window closed: show what Gemini is doing (e.g. its thinking line) next to the bubble.
+            if (panelShown) return;
+            bubble.setText("…");
+            if (Prefs.popup(this)) showPopup("Gemini is working…", snippet, 0);
         } else if ("done".equals(kind)) {
             if (panelShown) { bubble.setText("AI"); return; }
             bubble.setText("✓");
-            if (Prefs.popup(this)) showPopup(snippet);
+            if (Prefs.popup(this)) showPopup("✓ Answer ready", snippet, 30_000);
+            else hidePopup();
         }
     }
 
@@ -1162,15 +1169,22 @@ public class OverlayService extends Service {
 
     private final Runnable autoHidePopup = this::hidePopup;
 
-    private void showPopup(String snippet) {
-        hidePopup();
+    /** Note next to the bubble; updated in place if already shown. autoHideMs 0 = stays until replaced. */
+    private void showPopup(String header, String snippet, long autoHideMs) {
+        String text = header + (snippet == null || snippet.isEmpty() ? "" : "\n" + snippet);
+        main.removeCallbacks(autoHidePopup);
+        if (autoHideMs > 0) main.postDelayed(autoHidePopup, autoHideMs);
+        if (popup != null) {
+            popup.setText(text);
+            return;
+        }
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int w = Math.min(Math.round(dm.widthPixels * 0.6f), dp(380));
+        int w = Math.min(Math.round(dm.widthPixels * 0.6f), dp(420));
         popup = new TextView(ui);
-        popup.setText("✓ Answer ready" + (snippet == null || snippet.isEmpty() ? "" : "\n" + snippet));
+        popup.setText(text);
         popup.setTextColor(Color.BLACK);
         popup.setTextSize(15);
-        popup.setMaxLines(3);
+        popup.setMaxLines(5);
         popup.setEllipsize(TextUtils.TruncateAt.END);
         popup.setPadding(dp(12), dp(10), dp(12), dp(10));
         popup.setBackground(box(Color.WHITE, 3, 12));
@@ -1184,7 +1198,6 @@ public class OverlayService extends Service {
         lp.x = bubbleOnRight ? Math.max(0, bubbleLp.x - w - dp(8)) : bubbleLp.x + bubbleLp.width + dp(8);
         lp.y = bubbleLp.y;
         wm.addView(popup, lp);
-        main.postDelayed(autoHidePopup, 12000);
     }
 
     private void hidePopup() {

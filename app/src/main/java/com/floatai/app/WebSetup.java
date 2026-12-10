@@ -14,6 +14,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.util.Collections;
@@ -38,6 +39,27 @@ public final class WebSetup {
           + "var s=document.createElement('style');s.id='floatai-eink';"
           + "s.textContent=" + jsString(EINK_CSS) + ";"
           + "(document.head||document.documentElement).appendChild(s);})();";
+
+    /**
+     * Keeps the Claude page working while its window is closed: the page is told it's still on
+     * screen, and screen-update callbacks (requestAnimationFrame) also run without a screen. A fully
+     * hidden page stops those, and Claude's sending waits for them (it sent only once you looked).
+     */
+    static final String AWAKE_JS =
+            "(function(){if(location.hostname!=='claude.ai'||window.__floataiAwake)return;window.__floataiAwake=1;"
+            + "try{var hd=Object.getOwnPropertyDescriptor(Document.prototype,'hidden');"
+            + "function hidden(){try{return hd.get.call(document);}catch(e){return false;}}"
+            + "Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});"
+            + "Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});"
+            + "function stop(e){e.stopImmediatePropagation();}"
+            + "window.addEventListener('visibilitychange',stop,true);document.addEventListener('visibilitychange',stop,true);"
+            + "var raf=window.requestAnimationFrame.bind(window),caf=window.cancelAnimationFrame.bind(window),n=0,map={};"
+            + "window.requestAnimationFrame=function(cb){var id=++n,e={};map[id]=e;"
+            + "e.r=raf(function(ts){if(map[id]===e){delete map[id];clearTimeout(e.t);cb(ts);}});"
+            + "e.t=setTimeout(function(){if(map[id]===e){delete map[id];caf(e.r);cb(performance.now());}},hidden()?50:250);"
+            + "return id;};"
+            + "window.cancelAnimationFrame=function(id){var e=map[id];if(e){delete map[id];caf(e.r);clearTimeout(e.t);}};"
+            + "}catch(x){}})();";
 
     /** Shared-pictures / prompt job, run in the page: see {@link #jobJs}. */
     private static final String JOB_FN =
@@ -201,6 +223,14 @@ public final class WebSetup {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
         }
 
+        // Claude: keep working when the window is closed (before the page's own scripts, where
+        // supported; also at every page start below).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(w, AWAKE_JS, Collections.singleton("https://claude.ai"));
+            } catch (Exception ignored) { }
+        }
+
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(w, true);
@@ -230,11 +260,13 @@ public final class WebSetup {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                view.evaluateJavascript(AWAKE_JS, null);
                 view.evaluateJavascript(INJECT_CSS_JS, null);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(AWAKE_JS, null);
                 view.evaluateJavascript(INJECT_CSS_JS, null);
                 CookieManager.getInstance().flush();
                 if (listener != null) listener.onPageFinished(view, url);

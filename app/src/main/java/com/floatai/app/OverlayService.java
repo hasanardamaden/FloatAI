@@ -157,6 +157,7 @@ public class OverlayService extends Service {
         quickShown = false;
         quickJob = false;
         showPanel();
+        applyPageVisibility();
         toast(name(shareSite) + " didn't load in time. Check the window (are you signed in?).");
     };
 
@@ -665,7 +666,61 @@ public class OverlayService extends Service {
 
     private void compose(String b64, String mime, String name, String text, boolean send) {
         if (web == null) return;
+        startSending();
         web.evaluateJavascript(WebSetup.composeJs(site, b64, mime, name, text, send), null);
+    }
+
+    // ---------------------------------------------------------------- pages that are sending
+
+    /**
+     * A page that's pasting pictures or sending a prompt stays "on screen" until it's done: closing
+     * the window then leaves it running invisibly (see hidePanel), and if you switch to the other AI
+     * it keeps running behind it. A fully hidden page stops updating, and Claude never pressed Send.
+     */
+    private Site composeSite;
+    private final Runnable composeTimeout = () -> { composeSite = null; pagesSettled(); };
+    /** When Send was last pressed: the page keeps running a few seconds more, to finish sending. */
+    private long sentAt = -10_000;
+    private final Runnable settle = this::pagesSettled;
+
+    private boolean justSent() { return SystemClock.uptimeMillis() - sentAt < 3000; }
+
+    private void startSending() {
+        composeSite = site;
+        main.removeCallbacks(composeTimeout);
+        main.postDelayed(composeTimeout, 120_000);
+    }
+
+    private boolean sending(Site s) {
+        return s != null && ((shareJs != null && shareSite == s) || composeSite == s);
+    }
+
+    private boolean sendingAny() {
+        for (Site s : Site.ALL) if (sending(s)) return true;
+        return false;
+    }
+
+    /** A send finished or gave up: pages nobody looks at can be hidden again (3 s after Send). */
+    private void pagesSettled() {
+        applyPageVisibility();
+        if (!ghost || sendingAny()) return;
+        long wait = sentAt + 3000 - SystemClock.uptimeMillis();
+        main.removeCallbacks(settle);
+        if (wait > 0) main.postDelayed(settle, wait);
+        else endGhost();
+    }
+
+    /** The page you're looking at is shown on top; another one that's still sending runs behind it. */
+    private void applyPageVisibility() {
+        boolean grid = gridShown();
+        boolean behind = false;
+        for (java.util.Map.Entry<String, WebView> e : webs.entrySet()) {
+            WebView o = e.getValue();
+            boolean show = o == web ? !grid : sending(Site.get(e.getKey()));
+            if (show && o != web) behind = true;
+            o.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        }
+        if (behind && web != null) web.bringToFront();
     }
 
     private Prefs.Prompt promptAt(int i) {
@@ -851,6 +906,7 @@ public class OverlayService extends Service {
                             + ". Use " + site.name + "'s own attach button: it's picked automatically.");
                 }
                 if (!files.isEmpty() && web != null) {
+                    startSending();
                     web.evaluateJavascript(WebSetup.attachFilesJs(site, files), null);
                 }
             });
@@ -891,6 +947,8 @@ public class OverlayService extends Service {
                         p != null && (quick || p.autoSend));
                 // A page that's still loading gets the script when it finishes (see makeWeb).
                 if (pageDone.contains(target.key)) main.post(shareRetry);
+                // Window closed meanwhile: keep the page running invisibly until it's sent.
+                if (!panelShown) startGhost();
                 main.postDelayed(shareTimeout, 180_000);
             });
         }).start();
@@ -920,11 +978,12 @@ public class OverlayService extends Service {
             main.post(() -> {
                 stopShare();
                 boolean sent = "sent".equals(r);
+                if (sent) sentAt = SystemClock.uptimeMillis();
                 if ("sent".equals(r) || "ready".equals(r) || "attached".equals(r)) ready.add(from.key);
                 if (ghost) {
-                    // Background share finished: hide again if it was sent, otherwise show why.
-                    endGhost();
-                    if (!sent) showPanel();
+                    // Background share finished: if it was sent, it stays hidden (pagesSettled
+                    // below ends the invisible running a moment later); otherwise show why.
+                    if (!sent) { endGhost(); showPanel(); }
                 } else if (quickShown) {
                     // Shown only while the page loaded: hide it again (unless it failed).
                     quickShown = false;
@@ -936,11 +995,22 @@ public class OverlayService extends Service {
                 }
                 quickJob = false;
                 showResult(OverlayService.this, from, r);
+                pagesSettled();
             });
         }
 
         @JavascriptInterface
-        public void result(String r) { main.post(() -> showResult(OverlayService.this, from, r)); }
+        public void result(String r) {
+            main.post(() -> {
+                if (composeSite == from) {
+                    composeSite = null;
+                    main.removeCallbacks(composeTimeout);
+                }
+                if ("sent".equals(r)) sentAt = SystemClock.uptimeMillis();
+                showResult(OverlayService.this, from, r);
+                pagesSettled();
+            });
+        }
 
         @JavascriptInterface
         public void state(String kind, String snippet) { main.post(() -> onAnswerState(from, kind, snippet)); }
@@ -1155,8 +1225,7 @@ public class OverlayService extends Service {
         boolean changed = s != site;
         site = s;
         web = w;
-        boolean grid = gridShown();
-        for (WebView o : webs.values()) o.setVisibility(o == w && !grid ? View.VISIBLE : View.INVISIBLE);
+        applyPageVisibility();
         if (changed) {
             Prefs.setAi(this, s.key);
             if (toolbarRow != null) Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
@@ -1290,6 +1359,11 @@ public class OverlayService extends Service {
                 | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         wm.updateViewLayout(panel, panelLp);
         CookieManager.getInstance().flush();
+        // Still sending (or Send just pressed)? The page keeps running, invisibly, until it's sent.
+        if (sendingAny() || justSent()) {
+            startGhost();
+            pagesSettled();
+        }
     }
 
     /** Focusable = our window gets the keyboard. Not focusable = the app underneath gets it. */
@@ -1402,6 +1476,9 @@ public class OverlayService extends Service {
         webs.clear();
         web = null;
         stopShare();
+        main.removeCallbacks(composeTimeout);
+        main.removeCallbacks(settle);
+        composeSite = null;
         ghost = false;
         ready.clear();
         pageDone.clear();

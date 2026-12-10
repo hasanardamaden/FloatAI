@@ -3,6 +3,7 @@
 Puts the Gemini and Claude websites, signed in with **your own accounts and subscriptions**, in a floating window on Android e-ink tablets (Boox).
 
 - **Gemini | Claude** at the start of the toolbar switches between the two. Each has its own page, and the one you leave stays open, so an answer there keeps coming in.
+- Closing the window while a question is still being sent doesn't stop it: the page keeps running invisibly until it's sent. The Claude page is also kept awake in the background (it is told it's still on screen), since a hidden Claude page stops before pressing Send.
 
 - The round **AI** bubble stays on top of every app. Tap it to show or hide the window, and drag it to move it.
 - **Works with Snap Note's fast pen.** Float AI tells Snap Note where its bubble and answer note are, so pen taps on them reach Float AI, and Snap Note pauses its pen while Float AI's window or crop screen is open.

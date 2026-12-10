@@ -104,6 +104,11 @@ public class OverlayService extends Service {
     private TextView popup;
     /** Which AI the note next to the bubble is about (tapping it opens that one). */
     private Site popupSite;
+    /** The note says the AI is still working (not that the answer is ready). */
+    private boolean popupWorking;
+    /** When the window was last closed, and which AI it was showing. */
+    private long hiddenAt;
+    private Site hiddenSite;
     private View cropWindow;
     private boolean panelShown = false;
     private boolean panelFocusable = false;
@@ -192,12 +197,62 @@ public class OverlayService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 
+    // ---------------------------------------------------------------- Snap Note's fast pen
+
+    /**
+     * Snap Note's fast pen (Onyx) takes the pen over its whole note area, even where our windows
+     * are on top: a pen tap on the bubble never arrives. So we tell Snap Note where the bubble and
+     * the answer note are (it leaves those spots to us) and when the window or crop screen is open
+     * (it pauses the pen). Snap Note asks with ACTION_WINDOWS_REQUEST when its note opens.
+     */
+    static final String ACTION_WINDOWS = "com.floatai.app.action.WINDOWS";
+    static final String ACTION_WINDOWS_REQUEST = "com.floatai.app.action.WINDOWS_REQUEST";
+    private static final String SNAP_NOTE = "com.snapnote.boox";
+    private String sentWindows;
+    private final Runnable sendWindows = () -> publishWindows(false);
+    private final android.content.BroadcastReceiver windowsAsked = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { publishWindows(true); }
+    };
+
+    /** Our windows moved, opened or closed: tell Snap Note shortly (after the layout settles). */
+    private void windowsChanged() {
+        main.removeCallbacks(sendWindows);
+        main.postDelayed(sendWindows, 150);
+    }
+
+    private void publishWindows(boolean always) {
+        List<Integer> r = new java.util.ArrayList<>();
+        addRect(r, bubble);
+        addRect(r, popup);
+        boolean covering = cropWindow != null
+                || (panelShown && !ghost && panel != null && panel.getVisibility() == View.VISIBLE);
+        int[] a = new int[r.size()];
+        for (int k = 0; k < a.length; k++) a[k] = r.get(k);
+        String state = java.util.Arrays.toString(a) + covering;
+        if (!always && state.equals(sentWindows)) return;
+        sentWindows = state;
+        try {
+            sendBroadcast(new Intent(ACTION_WINDOWS).setPackage(SNAP_NOTE)
+                    .putExtra("rects", a).putExtra("covering", covering));
+        } catch (Exception ignored) { }
+    }
+
+    private static void addRect(List<Integer> out, View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE || !v.isAttachedToWindow() || v.getWidth() <= 0) return;
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        out.add(loc[0]); out.add(loc[1]); out.add(loc[0] + v.getWidth()); out.add(loc[1] + v.getHeight());
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         ui = new ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar);
+        android.content.IntentFilter f = new android.content.IntentFilter(ACTION_WINDOWS_REQUEST);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(windowsAsked, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(windowsAsked, f);
     }
 
     boolean hasCapture() { return vdisplay != null; }
@@ -381,6 +436,7 @@ public class OverlayService extends Service {
         if (bubble != null && bubble.getVisibility() == View.VISIBLE) {
             bubble.setVisibility(View.INVISIBLE);
             hid = true;
+            windowsChanged();
         }
         // If something on screen changes (we hid a window, or the app stepped aside),
         // wait for a fresh frame; otherwise the latest frame is already the current screen.
@@ -390,6 +446,7 @@ public class OverlayService extends Service {
                 if (instance != this) return;
                 if (bmp != null) { handleFrame(j, bmp); return; }
                 if (bubble != null) bubble.setVisibility(View.VISIBLE);
+                windowsChanged();
                 capturing = false;
                 restorePanel(j);
                 if ("nocore".equals(err)) {
@@ -426,6 +483,7 @@ public class OverlayService extends Service {
     /** The screenshot (null: failed): crop screen, or straight to the AI. */
     private void handleFrame(Job j, Bitmap bmp) {
         if (bubble != null) bubble.setVisibility(View.VISIBLE);
+        windowsChanged();
         if (bmp == null) {
             capturing = false;
             restorePanel(j);
@@ -444,6 +502,7 @@ public class OverlayService extends Service {
 
     private void restorePanel(Job j) {
         if (j.wasPanel && panel != null) panel.setVisibility(View.VISIBLE);
+        windowsChanged();
     }
 
     /** Keeps the biggest part of the screen outside the given rectangle (split view: the other app). */
@@ -570,6 +629,7 @@ public class OverlayService extends Service {
                 PixelFormat.OPAQUE);
         cropWindow = root;
         wm.addView(root, lp);
+        windowsChanged();
 
         cancel.setOnClickListener(v -> {
             closeCrop();
@@ -597,6 +657,7 @@ public class OverlayService extends Service {
         if (cropWindow != null) {
             try { wm.removeView(cropWindow); } catch (Exception ignored) { }
             cropWindow = null;
+            windowsChanged();
         }
     }
 
@@ -902,17 +963,29 @@ public class OverlayService extends Service {
 
     private void onAnswerState(Site from, String kind, String snippet) {
         if (bubble == null) return;
-        // In the window you're looking at, you see the answer yourself.
-        boolean seen = panelShown && from == site;
+        // In the window you're looking at, you see the answer yourself. Also when you closed the
+        // window only after the answer had finished (it's reported 2.5 s after the last word).
+        boolean seen = (panelShown && from == site)
+                || (from == hiddenSite && SystemClock.uptimeMillis() - hiddenAt < 2500);
+        if ("idle".equals(kind)) {
+            // False alarm (a finished answer was only redrawn): take back the "working" note.
+            if (popupSite == from && popupWorking) hidePopup();
+            if ("…".contentEquals(bubble.getText()) && !panelShown) bubble.setText("AI");
+            return;
+        }
         if ("start".equals(kind)) {
             if (!panelShown) bubble.setText("…");
         } else if ("progress".equals(kind)) {
             // Window closed: show what the AI is doing (e.g. its thinking line) next to the bubble.
             if (panelShown) return;
             bubble.setText("…");
-            if (Prefs.popup(this)) showPopup(from, from.name + " is working…", snippet, 0);
+            if (Prefs.popup(this)) { showPopup(from, from.name + " is working…", snippet, 0); popupWorking = true; }
         } else if ("done".equals(kind)) {
-            if (seen) { bubble.setText("AI"); return; }
+            if (seen) {
+                bubble.setText("AI");
+                if (popupSite == from) hidePopup();
+                return;
+            }
             if (panelShown) { toast(from.name + "'s answer is ready: tap " + from.name + " above."); return; }
             bubble.setText("✓");
             if (Prefs.popup(this)) showPopup(from, "✓ " + from.name + "'s answer is ready", snippet, 30_000);
@@ -966,11 +1039,13 @@ public class OverlayService extends Service {
         bubbleLp.y = Math.max(0, Math.min(dm.heightPixels - size, bubbleLp.y));
 
         bubble.setOnTouchListener(new DragListener(bubbleLp, bubble,
-                () -> { if (panelShown) hidePanel(); else showPanel(); },
+                // Open only if it's really on screen; otherwise (shown but hidden) bring it back.
+                () -> { if (panelShown && panel.getVisibility() == View.VISIBLE) hidePanel(); else showPanel(); },
                 () -> shot(false),
-                () -> Prefs.get(this).edit().putInt(Prefs.K_BUBBLE_X, bubbleLp.x)
-                        .putInt(Prefs.K_BUBBLE_Y, bubbleLp.y).apply()));
+                () -> { windowsChanged(); Prefs.get(this).edit().putInt(Prefs.K_BUBBLE_X, bubbleLp.x)
+                        .putInt(Prefs.K_BUBBLE_Y, bubbleLp.y).apply(); }));
         wm.addView(bubble, bubbleLp);
+        windowsChanged();
     }
 
     private final Toolbar.Actions actions = new Toolbar.Actions() {
@@ -1191,10 +1266,11 @@ public class OverlayService extends Service {
         hidePopup();
         if (bubble != null) bubble.setText("AI");
         if (panel == null) return;
-        if (panelShown) { panel.setVisibility(View.VISIBLE); return; }
+        if (panelShown) { panel.setVisibility(View.VISIBLE); windowsChanged(); return; }
         panelShown = true;
         panelFocusable = false;
         panel.setVisibility(View.VISIBLE);
+        windowsChanged();
         panelLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         panelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         wm.updateViewLayout(panel, panelLp);
@@ -1203,10 +1279,13 @@ public class OverlayService extends Service {
     private void hidePanel() {
         quickShown = false;
         if (!panelShown) return;
+        hiddenAt = SystemClock.uptimeMillis();
+        hiddenSite = site;
         hideKeyboard();
         panelShown = false;
         panelFocusable = false;
         panel.setVisibility(View.GONE);
+        windowsChanged();
         panelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         wm.updateViewLayout(panel, panelLp);
@@ -1250,6 +1329,7 @@ public class OverlayService extends Service {
      *  autoHideMs 0 = stays until replaced. Tapping it opens that AI's page. */
     private void showPopup(Site from, String header, String snippet, long autoHideMs) {
         popupSite = from;
+        popupWorking = false;
         String text = header + (snippet == null || snippet.isEmpty() ? "" : "\n" + snippet);
         main.removeCallbacks(autoHidePopup);
         if (autoHideMs > 0) main.postDelayed(autoHidePopup, autoHideMs);
@@ -1280,6 +1360,7 @@ public class OverlayService extends Service {
         lp.x = bubbleOnRight ? Math.max(0, bubbleLp.x - w - dp(8)) : bubbleLp.x + bubbleLp.width + dp(8);
         lp.y = bubbleLp.y;
         wm.addView(popup, lp);
+        windowsChanged();
     }
 
     private void hidePopup() {
@@ -1287,6 +1368,8 @@ public class OverlayService extends Service {
         if (popup != null) {
             try { wm.removeView(popup); } catch (Exception ignored) { }
             popup = null;
+            popupWorking = false;
+            windowsChanged();
         }
     }
 
@@ -1305,6 +1388,8 @@ public class OverlayService extends Service {
     @Override
     public void onDestroy() {
         instance = null;
+        try { unregisterReceiver(windowsAsked); } catch (Exception ignored) { }
+        main.removeCallbacks(sendWindows);
         CookieManager.getInstance().flush();
         hidePopup();
         closeCrop();
@@ -1325,6 +1410,8 @@ public class OverlayService extends Service {
         panel = null;
         bubble = null;
         panelShown = false;
+        main.removeCallbacks(sendWindows);
+        publishWindows(true); // no windows any more: Snap Note's pen gets the whole note back
         releaseCapture();
         super.onDestroy();
     }

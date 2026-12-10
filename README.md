@@ -5,6 +5,7 @@ Puts the Gemini and Claude websites, signed in with **your own accounts and subs
 - **Gemini | Claude** at the start of the toolbar switches between the two. Each has its own page, and the one you leave stays open, so an answer there keeps coming in.
 
 - The round **AI** bubble stays on top of every app. Tap it to show or hide the window, and drag it to move it.
+- **Works with Snap Note's fast pen.** Float AI tells Snap Note where its bubble and answer note are, so pen taps on them reach Float AI, and Snap Note pauses its pen while Float AI's window or crop screen is open.
 - **You can keep typing in your book.** The window only takes the keyboard after you touch it. Tap outside it and the app underneath gets the touches and the keyboard back.
 - **Shot** (or a long press on the bubble) hides the window, captures the screen and puts the picture into the AI's message box.
   - If the picture doesn't appear, use the site's own attach button (Gemini **+ → Upload**, Claude **+**): the screenshot is picked automatically.

@@ -96,8 +96,14 @@ public class OverlayService extends Service {
     private TouchLayout panel;
     private WindowManager.LayoutParams panelLp;
     private LinearLayout toolbarRow;
+    /** The AI page shown now. Gemini and Claude each have their own page, created when first
+     *  needed and kept open when you switch, so an answer keeps coming in the other one. */
     private WebView web;
+    private Site site;
+    private final java.util.Map<String, WebView> webs = new java.util.HashMap<>();
     private TextView popup;
+    /** Which AI the note next to the bubble is about (tapping it opens that one). */
+    private Site popupSite;
     private View cropWindow;
     private boolean panelShown = false;
     private boolean panelFocusable = false;
@@ -116,24 +122,26 @@ public class OverlayService extends Service {
 
     /**
      * Quick (background) sharing: while pictures are pasted and sent, the window is "shown" fully
-     * transparent and untouchable, so the Gemini page runs at full speed but nobody sees it.
+     * transparent and untouchable, so the AI page runs at full speed but nobody sees it.
      * Ends when the page reports back (or after 90 s); then it's hidden as usual.
      */
     private boolean ghost = false;
 
     /**
-     * A share waiting for Gemini. A freshly started window's page loads in steps (and may pass
+     * A share waiting for its AI page. A freshly started window's page loads in steps (and may pass
      * through Google's sign-in check), so the script is sent again on every page load and every
      * 3 s until it reports back; it runs only once per page.
      */
     private String shareJs;
-    private int shareId = 0;
-    /** The window's page has finished loading at least once (before that, scripts wait for it). */
-    private boolean pageDone = false;
+    /** The AI the current share goes to (Settings → "Shared pictures go to"). */
+    private Site shareSite;
+    /** Sites whose page has finished loading at least once (before that, scripts wait for it). */
+    private final java.util.Set<String> pageDone = new java.util.HashSet<>();
     private final Runnable shareRetry = new Runnable() {
         @Override public void run() {
             if (shareJs == null) return;
-            if (web != null) web.evaluateJavascript(shareJs, null);
+            WebView w = shareSite != null ? webs.get(shareSite.key) : null;
+            if (w != null) w.evaluateJavascript(shareJs, null);
             main.postDelayed(this, 3000);
         }
     };
@@ -144,14 +152,14 @@ public class OverlayService extends Service {
         quickShown = false;
         quickJob = false;
         showPanel();
-        toast("Gemini didn't load in time. Check the window (are you signed in?).");
+        toast(name(shareSite) + " didn't load in time. Check the window (are you signed in?).");
     };
 
     /**
-     * Gemini's page has loaded while the window was on screen at least once. Until then, a
+     * Sites whose page has loaded while the window was on screen at least once. Until then, a
      * quick share shows the window: a page that starts loading hidden may never get ready.
      */
-    private boolean geminiReady = false;
+    private final java.util.Set<String> ready = new java.util.HashSet<>();
     /** The current share is a quick (background) one. */
     private boolean quickJob = false;
     /** The window was shown only for a quick share; hide it again once the question is sent. */
@@ -160,7 +168,7 @@ public class OverlayService extends Service {
     private final Runnable ghostFallback = () -> {
         if (!ghost || shareJs == null) return;
         showQuickWindow();
-        toast("Gemini is slow: showing it until your question is sent.");
+        toast(name(shareSite) + " is slow: showing it until your question is sent.");
     };
 
     // photo grid inside the window; system pickers hide the window while open
@@ -235,30 +243,35 @@ public class OverlayService extends Service {
             }
             quickJob = quick;
             quickShown = false;
+            // Shared pictures go to the AI chosen in Settings; its page comes to the front.
+            Site target = Site.get(Prefs.shareAi(this));
+            switchTo(target, null);
             if (quick && !panelShown) {
-                if (geminiReady) {
-                    // Gemini is loaded: work invisibly.
+                if (ready.contains(target.key)) {
+                    // The page is loaded: work invisibly.
                     startGhost();
                     if (bubble != null) bubble.setText("…");
                     main.postDelayed(ghostFallback, 20_000);
                 } else {
-                    // Fresh start: show Gemini while it loads, hide it once the question is sent.
+                    // Fresh start: show the page while it loads, hide it once the question is sent.
                     showQuickWindow();
-                    toast("Starting Gemini… the window closes by itself once your question is sent.");
+                    toast("Starting " + target.name + "… the window closes by itself once your question is sent.");
                 }
             } else {
                 showPanel();
             }
             shareFiles(intent.getStringArrayListExtra(EXTRA_FILES),
-                    intent.getStringArrayListExtra(EXTRA_MIMES), intent.getStringArrayListExtra(EXTRA_NAMES), quick);
+                    intent.getStringArrayListExtra(EXTRA_MIMES), intent.getStringArrayListExtra(EXTRA_NAMES), quick, target);
         } else if (ACT_TOGGLE.equals(act)) {
             ensureWindows();
             if (panelShown) hidePanel(); else showPanel();
         } else {
             ensureWindows();
-            showPanel();
             String url = intent.getStringExtra(EXTRA_URL);
-            if (url != null && !url.equals(web.getUrl())) web.loadUrl(url);
+            Site s = Site.forUrl(url);
+            if (s != null) switchTo(s, url);
+            showPanel();
+            if (url != null && s == site && !url.equals(web.getUrl())) web.loadUrl(url);
         }
         return START_NOT_STICKY;
     }
@@ -352,8 +365,11 @@ public class OverlayService extends Service {
     /** Hide our own windows, wait for the e-ink screen to redraw, grab the frame. */
     private void capture(Job j) {
         if (capturing) return;
-        if (vdisplay == null) { requestCapture(j); return; }
+        // Capture Core holds the one screen capture for Float AI and Snap Note: no "Start now?" each time.
+        boolean core = vdisplay == null && CoreClient.installed(this);
+        if (vdisplay == null && !core) { requestCapture(j); return; }
         capturing = true;
+        long since = SystemClock.uptimeMillis();
         boolean hid = false;
         j.wasPanel = panelShown;
         hidePopup();
@@ -369,6 +385,22 @@ public class OverlayService extends Service {
         // If something on screen changes (we hid a window, or the app stepped aside),
         // wait for a fresh frame; otherwise the latest frame is already the current screen.
         boolean expectChange = hid || j.ret;
+        if (core) {
+            CoreClient.capture(this, expectChange ? since : 0, expectChange ? 700 : 100, (bmp, err) -> {
+                if (instance != this) return;
+                if (bmp != null) { handleFrame(j, bmp); return; }
+                if (bubble != null) bubble.setVisibility(View.VISIBLE);
+                capturing = false;
+                restorePanel(j);
+                if ("nocore".equals(err)) {
+                    requestCapture(j); // Capture Core can't be reached: ask for our own capture
+                    return;
+                }
+                if (j.ret) bringAppBack();
+                toast("refused".equals(err) ? "Screen capture wasn't allowed." : "Couldn't capture the screen. Try again.");
+            });
+            return;
+        }
         if (expectChange) {
             synchronized (imgLock) {
                 if (latestImage != null) { latestImage.close(); latestImage = null; }
@@ -388,6 +420,11 @@ public class OverlayService extends Service {
             main.postDelayed(() -> grabFrame(j, attempt + 1), 250);
             return;
         }
+        handleFrame(j, bmp);
+    }
+
+    /** The screenshot (null: failed): crop screen, or straight to the AI. */
+    private void handleFrame(Job j, Bitmap bmp) {
         if (bubble != null) bubble.setVisibility(View.VISIBLE);
         if (bmp == null) {
             capturing = false;
@@ -428,7 +465,7 @@ public class OverlayService extends Service {
         return out;
     }
 
-    /** Encodes, then pastes into Gemini (with the prompt, if a prompt button was used). */
+    /** Encodes, then pastes into the AI page (with the prompt, if a prompt button was used). */
     private void process(Bitmap bmp, Job j) {
         new Thread(() -> {
             String b64 = null;
@@ -567,7 +604,7 @@ public class OverlayService extends Service {
 
     private void compose(String b64, String mime, String name, String text, boolean send) {
         if (web == null) return;
-        web.evaluateJavascript(WebSetup.composeJs(b64, mime, name, text, send), null);
+        web.evaluateJavascript(WebSetup.composeJs(site, b64, mime, name, text, send), null);
     }
 
     private Prefs.Prompt promptAt(int i) {
@@ -650,7 +687,7 @@ public class OverlayService extends Service {
                 || (docBrowser != null && docBrowser.getVisibility() == View.VISIBLE);
     }
 
-    /** Closes the photo grid / file list and shows Gemini again. */
+    /** Closes the photo grid / file list and shows the AI page again. */
     private void hideGrid() {
         if (photoGrid != null) photoGrid.setVisibility(View.GONE);
         if (docBrowser != null) docBrowser.setVisibility(View.GONE);
@@ -750,20 +787,20 @@ public class OverlayService extends Service {
                 if (big != null) {
                     FileUtil.setPending(this, big);
                     toast("Too large to paste: " + TextUtils.join(", ", tooBig)
-                            + ". Tap Gemini's + → Upload for it.");
+                            + ". Use " + site.name + "'s own attach button: it's picked automatically.");
                 }
                 if (!files.isEmpty() && web != null) {
-                    web.evaluateJavascript(WebSetup.attachFilesJs(files), null);
+                    web.evaluateJavascript(WebSetup.attachFilesJs(site, files), null);
                 }
             });
         }).start();
     }
 
     /**
-     * Pictures shared to Float AI: pasted into Gemini, then the prompt chosen in Settings
+     * Pictures shared to Float AI: pasted into [target]'s page, then the prompt chosen in Settings
      * (if any) is typed and, if that prompt sends automatically, sent.
      */
-    private void shareFiles(List<String> paths, List<String> mimes, List<String> names, boolean quick) {
+    private void shareFiles(List<String> paths, List<String> mimes, List<String> names, boolean quick, Site target) {
         if (paths == null || paths.isEmpty()) return;
         Prefs.Prompt p = Prefs.sharePrompt(this);
         new Thread(() -> {
@@ -788,9 +825,11 @@ public class OverlayService extends Service {
                 if (files.size() < paths.size()) toast("Some pictures were too large and were left out.");
                 // Quick: always send (that's the point); otherwise as the prompt is set up.
                 stopShare();
-                shareJs = WebSetup.shareJs(++shareId, files, p != null ? p.text : null, p != null && (quick || p.autoSend));
-                // A page that's still loading gets the script when it finishes (see createPanel).
-                if (pageDone) main.post(shareRetry);
+                shareSite = target;
+                shareJs = WebSetup.shareJs(target, WebSetup.nextId(), files, p != null ? p.text : null,
+                        p != null && (quick || p.autoSend));
+                // A page that's still loading gets the script when it finishes (see makeWeb).
+                if (pageDone.contains(target.key)) main.post(shareRetry);
                 main.postDelayed(shareTimeout, 180_000);
             });
         }).start();
@@ -809,21 +848,24 @@ public class OverlayService extends Service {
         quickShown = true;
     }
 
-    /** Messages from the scripts running in the Gemini page. */
+    /** Messages from the scripts running in one AI page. */
     private class Bridge {
+        private final Site from;
+        Bridge(Site from) { this.from = from; }
+
         /** The shared-pictures script finished. */
         @JavascriptInterface
         public void shareResult(String r) {
             main.post(() -> {
                 stopShare();
                 boolean sent = "sent".equals(r);
-                if ("sent".equals(r) || "ready".equals(r) || "attached".equals(r)) geminiReady = true;
+                if ("sent".equals(r) || "ready".equals(r) || "attached".equals(r)) ready.add(from.key);
                 if (ghost) {
                     // Background share finished: hide again if it was sent, otherwise show why.
                     endGhost();
                     if (!sent) showPanel();
                 } else if (quickShown) {
-                    // Shown only while Gemini loaded: hide it again (unless it failed).
+                    // Shown only while the page loaded: hide it again (unless it failed).
                     quickShown = false;
                     if (sent) hidePanel();
                 }
@@ -832,43 +874,48 @@ public class OverlayService extends Service {
                     toast("Sent. The bubble shows ✓ when the answer is ready.");
                 }
                 quickJob = false;
-                showResult(OverlayService.this, r);
+                showResult(OverlayService.this, from, r);
             });
         }
 
         @JavascriptInterface
-        public void result(String r) { main.post(() -> showResult(OverlayService.this, r)); }
+        public void result(String r) { main.post(() -> showResult(OverlayService.this, from, r)); }
 
         @JavascriptInterface
-        public void state(String kind, String snippet) { main.post(() -> onAnswerState(kind, snippet)); }
+        public void state(String kind, String snippet) { main.post(() -> onAnswerState(from, kind, snippet)); }
     }
 
     /** Short feedback after pasting/sending; shared with the full-screen app. */
-    static void showResult(Context c, String r) {
+    static void showResult(Context c, Site s, String r) {
         String msg = null;
         if ("attached".equals(r)) msg = "Added. Type your question and send.";
         else if ("ready".equals(r)) msg = "Added with your prompt. Press Send.";
-        else if ("noeditor".equals(r)) msg = "Gemini isn't ready yet. Try again in a second.";
+        else if ("noeditor".equals(r)) msg = s.name + " isn't ready yet. Try again in a second.";
         else if ("nosend".equals(r)) msg = "Couldn't press Send. Tap it yourself.";
         else if ("notext".equals(r)) msg = "Couldn't put the prompt in. Type it and press Send.";
         else if (r != null && (r.equals("unknown") || r.startsWith("error")))
-            msg = "If you don't see it attached, tap Gemini's + → Upload: it's picked automatically.";
+            msg = "If you don't see it attached, use " + s.name + "'s attach button: it's picked automatically.";
         if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show();
     }
 
-    private void onAnswerState(String kind, String snippet) {
+    private static String name(Site s) { return s != null ? s.name : "The AI"; }
+
+    private void onAnswerState(Site from, String kind, String snippet) {
         if (bubble == null) return;
+        // In the window you're looking at, you see the answer yourself.
+        boolean seen = panelShown && from == site;
         if ("start".equals(kind)) {
             if (!panelShown) bubble.setText("…");
         } else if ("progress".equals(kind)) {
-            // Window closed: show what Gemini is doing (e.g. its thinking line) next to the bubble.
+            // Window closed: show what the AI is doing (e.g. its thinking line) next to the bubble.
             if (panelShown) return;
             bubble.setText("…");
-            if (Prefs.popup(this)) showPopup("Gemini is working…", snippet, 0);
+            if (Prefs.popup(this)) showPopup(from, from.name + " is working…", snippet, 0);
         } else if ("done".equals(kind)) {
-            if (panelShown) { bubble.setText("AI"); return; }
+            if (seen) { bubble.setText("AI"); return; }
+            if (panelShown) { toast(from.name + "'s answer is ready: tap " + from.name + " above."); return; }
             bubble.setText("✓");
-            if (Prefs.popup(this)) showPopup("✓ Answer ready", snippet, 30_000);
+            if (Prefs.popup(this)) showPopup(from, "✓ " + from.name + "'s answer is ready", snippet, 30_000);
             else hidePopup();
         }
     }
@@ -932,7 +979,9 @@ public class OverlayService extends Service {
         @Override public void gallery() { openPhotos(); }
         @Override public void doc() { openDocs(); }
         @Override public void prompt(int index) { runPrompt(index); }
-        @Override public void newChat() { web.loadUrl(WebSetup.GEMINI_URL); }
+        @Override public void newChat() { web.loadUrl(site.url); }
+        @Override public void ai(String key) { switchTo(Site.get(key), null); }
+        @Override public String currentAi() { return site != null ? site.key : Prefs.ai(OverlayService.this); }
         @Override public void size() { cycleSize(); }
         @Override public void full() { openFullScreen(); }
         @Override public void hide() { hidePanel(); }
@@ -972,37 +1021,9 @@ public class OverlayService extends Service {
         dlp.setMargins(0, dp(5), 0, dp(2));
         panel.addView(divider, dlp);
 
-        pageDone = false;
-        web = new WebView(ui);
-        WebSetup.configure(web, this, (v, url) -> {
-            v.evaluateJavascript(WebSetup.WATCH_JS, null);
-            if (panelShown && !ghost && url != null && url.contains("gemini.google.com")) geminiReady = true;
-            pageDone = true;
-            if (shareJs != null) {
-                v.evaluateJavascript(shareJs, null);
-                main.removeCallbacks(shareRetry);
-                main.postDelayed(shareRetry, 3000);
-            }
-        });
-        web.addJavascriptInterface(new Bridge(), "FloatAIBridge");
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                Uri pending = FileUtil.takePending();
-                if (pending != null) {
-                    cb.onReceiveValue(new Uri[]{pending});
-                    return true;
-                }
-                if (chooserCb != null) chooserCb.onReceiveValue(null);
-                chooserCb = cb;
-                openSystemPicker(PickerActivity.KIND_CHOOSER);
-                return true;
-            }
-        });
         content = new FrameLayout(ui);
-        content.addView(web, new FrameLayout.LayoutParams(-1, -1));
         panel.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        web.loadUrl(WebSetup.GEMINI_URL);
+        switchTo(Site.get(Prefs.ai(this)), null);
 
         panel.setListener(new TouchLayout.Listener() {
             @Override public void onInsideTouch() {
@@ -1037,10 +1058,66 @@ public class OverlayService extends Service {
             sessionPos[sizeStep][1] = panelLp.y;
         }));
 
-        // The window always exists (so Gemini keeps answering while hidden);
+        // The window always exists (so the AI keeps answering while hidden);
         // hiding just makes it invisible and lets touches pass through.
         panel.setVisibility(View.GONE);
         wm.addView(panel, panelLp);
+    }
+
+    /**
+     * Shows [s]'s page in the window, creating it the first time ([url]: the page to open then).
+     * The other AI's page stays open, just hidden, so an answer there keeps coming in.
+     */
+    private void switchTo(Site s, String url) {
+        if (content == null) return;
+        WebView w = webs.get(s.key);
+        if (w == null) {
+            w = makeWeb(s);
+            webs.put(s.key, w);
+            content.addView(w, 0, new FrameLayout.LayoutParams(-1, -1)); // below the photo grid / file list
+            w.loadUrl(url != null ? url : s.url);
+        }
+        boolean changed = s != site;
+        site = s;
+        web = w;
+        boolean grid = gridShown();
+        for (WebView o : webs.values()) o.setVisibility(o == w && !grid ? View.VISIBLE : View.INVISIBLE);
+        if (changed) {
+            Prefs.setAi(this, s.key);
+            if (toolbarRow != null) Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
+            if (popupSite == s && panelShown) hidePopup();
+        }
+    }
+
+    /** A page for one AI site, with the scripts that watch answers and send shared pictures. */
+    private WebView makeWeb(Site s) {
+        WebView w = new WebView(ui);
+        WebSetup.configure(w, this, (v, url) -> {
+            v.evaluateJavascript(WebSetup.watchJs(s), null);
+            if (panelShown && !ghost && site == s && Site.forUrl(url) == s) ready.add(s.key);
+            pageDone.add(s.key);
+            if (shareJs != null && shareSite == s) {
+                v.evaluateJavascript(shareJs, null);
+                main.removeCallbacks(shareRetry);
+                main.postDelayed(shareRetry, 3000);
+            }
+        });
+        w.addJavascriptInterface(new Bridge(s), "FloatAIBridge");
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                Uri pending = FileUtil.takePending();
+                if (pending != null) {
+                    cb.onReceiveValue(new Uri[]{pending});
+                    return true;
+                }
+                if (chooserCb != null) chooserCb.onReceiveValue(null);
+                chooserCb = cb;
+                openSystemPicker(PickerActivity.KIND_CHOOSER);
+                return true;
+            }
+        });
+        return w;
     }
 
     /** Big (wide), Medium (centered), Small (top-right corner). Each remembers where you dragged it until the app closes. */
@@ -1169,8 +1246,10 @@ public class OverlayService extends Service {
 
     private final Runnable autoHidePopup = this::hidePopup;
 
-    /** Note next to the bubble; updated in place if already shown. autoHideMs 0 = stays until replaced. */
-    private void showPopup(String header, String snippet, long autoHideMs) {
+    /** Note next to the bubble about [from]'s answer; updated in place if already shown.
+     *  autoHideMs 0 = stays until replaced. Tapping it opens that AI's page. */
+    private void showPopup(Site from, String header, String snippet, long autoHideMs) {
+        popupSite = from;
         String text = header + (snippet == null || snippet.isEmpty() ? "" : "\n" + snippet);
         main.removeCallbacks(autoHidePopup);
         if (autoHideMs > 0) main.postDelayed(autoHidePopup, autoHideMs);
@@ -1188,7 +1267,10 @@ public class OverlayService extends Service {
         popup.setEllipsize(TextUtils.TruncateAt.END);
         popup.setPadding(dp(12), dp(10), dp(12), dp(10));
         popup.setBackground(box(Color.WHITE, 3, 12));
-        popup.setOnClickListener(v -> showPanel());
+        popup.setOnClickListener(v -> {
+            if (popupSite != null) switchTo(popupSite, null);
+            showPanel();
+        });
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -1213,7 +1295,7 @@ public class OverlayService extends Service {
     /** Called when Settings closes: rebuild the toolbar and apply text size. */
     void reloadSettings() {
         if (toolbarRow != null) Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
-        if (web != null) web.getSettings().setTextZoom(Prefs.zoom(this));
+        for (WebView w : webs.values()) w.getSettings().setTextZoom(Prefs.zoom(this));
     }
 
     private void toast(String s) {
@@ -1231,10 +1313,13 @@ public class OverlayService extends Service {
         if (chooserCb != null) { chooserCb.onReceiveValue(null); chooserCb = null; }
         if (photoGrid != null) { photoGrid.release(); photoGrid = null; }
         if (docBrowser != null) { docBrowser.release(); docBrowser = null; }
-        if (web != null) { web.destroy(); web = null; }
+        for (WebView w : webs.values()) w.destroy();
+        webs.clear();
+        web = null;
         stopShare();
         ghost = false;
-        geminiReady = false;
+        ready.clear();
+        pageDone.clear();
         quickShown = false;
         quickJob = false;
         panel = null;

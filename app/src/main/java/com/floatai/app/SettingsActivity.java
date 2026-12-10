@@ -32,7 +32,7 @@ public class SettingsActivity extends Activity {
 
     private LinearLayout promptList;
     private List<Prefs.Prompt> prompts;
-    private Button shareButton;
+    private Button shareButton, shareAiButton;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -70,9 +70,13 @@ public class SettingsActivity extends Activity {
         // --- pictures shared to Float AI ---
         root.addView(label("Pictures shared to Float AI"));
         root.addView(text("When another app shares pictures to Float AI (Share → Float AI, or Snap Note's "
-                + "\"Ask AI\"), they open in the floating window with this prompt. If the prompt is set to "
-                + "send automatically, it's sent right away. Snap Note's \"Quick AI\" always sends it in the "
-                + "background: the window stays hidden and the AI bubble shows ✓ when the answer is ready.", 14, false));
+                + "\"Ask AI\"), they open in the floating window, in the AI chosen here, with this prompt. "
+                + "If the prompt is set to send automatically, it's sent right away. Snap Note's \"Quick AI\" "
+                + "always sends it in the background: the window stays hidden and the AI bubble shows ✓ when "
+                + "the answer is ready.", 14, false));
+        shareAiButton = button("");
+        shareAiButton.setOnClickListener(v -> chooseShareAi());
+        root.addView(shareAiButton);
         shareButton = button("");
         shareButton.setOnClickListener(v -> chooseSharePrompt());
         root.addView(shareButton);
@@ -130,9 +134,9 @@ public class SettingsActivity extends Activity {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         root.addView(overlay);
 
-        Button signOut = button("Sign out of Google");
+        Button signOut = button("Sign out (Gemini and Claude)");
         signOut.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setMessage("Sign out of Gemini in Float AI?")
+                .setMessage("Sign out of Gemini and Claude in Float AI?")
                 .setPositiveButton("Sign out", (d, w) -> {
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
@@ -146,6 +150,11 @@ public class SettingsActivity extends Activity {
                 "• Quick Settings: pull down the panel, tap the pencil/edit icon and drag the "
               + "\"Gemini\", \"Gemini shot\" and \"Gemini crop\" tiles in.\n"
               + "• Bubble: tap = show/hide, long-press = screenshot, drag = move.\n"
+              + "• Gemini / Claude at the start of the toolbar switch between the two. The other one stays "
+              + "open, so an answer there keeps coming in.\n"
+              + "• Claude: sign in with your email (a code is sent to you). Google sign-in may not work inside the app.\n"
+              + "• Capture Core installed: screenshots go through it, so \"Start now?\" is asked once for Float AI "
+              + "and Snap Note together.\n"
               + "• Split view (Boox): open Float AI in one half. Screenshot then captures only the other half.\n"
               + "• The first screenshot after starting asks to share the screen: choose \"Entire screen\".\n"
               + "• Boox: long-press the Float AI icon → App optimization: don't freeze it in the background. "
@@ -166,7 +175,30 @@ public class SettingsActivity extends Activity {
 
     // ---------------------------------------------------------------- prompt for shared pictures
 
+    private void updateShareAiButton() {
+        if (shareAiButton != null) shareAiButton.setText("Answered by: " + Site.get(Prefs.shareAi(this)).name);
+    }
+
+    private void chooseShareAi() {
+        String[] items = new String[Site.ALL.length];
+        int checked = 0;
+        for (int i = 0; i < Site.ALL.length; i++) {
+            items[i] = Site.ALL[i].name;
+            if (Site.ALL[i].key.equals(Prefs.shareAi(this))) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Which AI answers shared pictures?")
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    Prefs.setShareAi(this, Site.ALL[which].key);
+                    updateShareAiButton();
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void updateShareButton() {
+        updateShareAiButton();
         if (shareButton == null) return;
         Prefs.Prompt p = Prefs.sharePrompt(this);
         shareButton.setText(p == null ? "Prompt: none (just attach the pictures)"

@@ -25,6 +25,10 @@ final class Toolbar {
         void doc();
         void prompt(int index);
         void newChat();
+        /** Show this AI's page (Site.GEMINI / Site.CLAUDE). */
+        void ai(String key);
+        /** The AI shown now. */
+        String currentAi();
         void size();      // floating only
         void full();      // floating only
         void hide();      // floating only
@@ -80,6 +84,22 @@ final class Toolbar {
         }
     }
 
+    /** Text button for the AI switch: the one shown now is black with white text. */
+    private static View aiButton(Context c, String label, boolean on) {
+        TextView t = new TextView(c);
+        t.setText(label);
+        t.setTextSize(16);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(on ? Color.WHITE : Color.BLACK);
+        t.setBackground(box(c, on ? Color.BLACK : Color.WHITE, 2, 10));
+        t.setPadding(dp(c, 12), 0, dp(c, 12), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(c, 50));
+        lp.setMargins(dp(c, 3), 0, dp(c, 3), 0);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
     private static void add(Context c, LinearLayout row, String icon, String label, View.OnClickListener l) {
         View v = button(c, icon, label, label != null);
         v.setOnClickListener(l);
@@ -88,6 +108,14 @@ final class Toolbar {
 
     static void build(Context c, LinearLayout row, int mode, Actions a) {
         row.removeAllViews();
+        // Gemini | Claude: switch between the two pages (both stay open).
+        String now = a.currentAi();
+        for (Site s : Site.ALL) {
+            View b = aiButton(c, s.name, s.key.equals(now));
+            b.setOnClickListener(v -> { if (!s.key.equals(a.currentAi())) a.ai(s.key); });
+            row.addView(b);
+        }
+        row.addView(new View(c), new LinearLayout.LayoutParams(dp(c, 10), 1));
         if (Prefs.showButton(c, IconDrawable.SHOT)) add(c, row, IconDrawable.SHOT, null, v -> a.shot());
         if (Prefs.showButton(c, IconDrawable.CROP)) add(c, row, IconDrawable.CROP, null, v -> a.crop());
         if (Prefs.showButton(c, IconDrawable.GALLERY)) add(c, row, IconDrawable.GALLERY, null, v -> a.gallery());

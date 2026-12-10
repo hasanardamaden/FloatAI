@@ -18,14 +18,13 @@ import androidx.webkit.WebViewFeature;
 
 import java.util.Collections;
 
-/** Shared WebView setup + the scripts we run inside the Gemini page. */
+/** Shared WebView setup + the scripts we run inside the Gemini and Claude pages. */
 public final class WebSetup {
 
-    public static final String GEMINI_URL = "https://gemini.google.com/app";
 
     public interface PageListener { void onPageFinished(WebView view, String url); }
 
-    /** CSS for e-ink, Gemini page only: animations/transitions finish instantly (1 ms, so pages that
+    /** CSS for e-ink, AI pages only: animations/transitions finish instantly (1 ms, so pages that
      *  wait for "animation finished" events still work), no smooth scrolling. */
     private static final String EINK_CSS =
             "*,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;"
@@ -34,28 +33,68 @@ public final class WebSetup {
           + "::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#000}";
 
     private static final String INJECT_CSS_JS =
-            "(function(){if(location.hostname!=='gemini.google.com')return;"
+            "(function(){var h=location.hostname;if(h!=='gemini.google.com'&&h!=='claude.ai')return;"
           + "if(document.getElementById('floatai-eink'))return;"
           + "var s=document.createElement('style');s.id='floatai-eink';"
           + "s.textContent=" + jsString(EINK_CSS) + ";"
           + "(document.head||document.documentElement).appendChild(s);})();";
 
-    /**
-     * Watches the last answer and tells the app: start; progress (what Gemini is doing, e.g. its
-     * thinking line, at most every 4 s); done (the start of the answer itself, without the thinking).
-     * Done only once Gemini has stopped (its Stop button is gone) and nothing new came for a moment,
-     * so a pause while thinking isn't taken for the answer.
-     */
-    static final String WATCH_JS =
-            "(function(){"
-            + "if(location.hostname!=='gemini.google.com'||window.__floataiWatch2)return;"
-            + "window.__floataiWatch2=1;"
+    /** Shared-pictures / prompt job, run in the page: see {@link #jobJs}. */
+    private static final String JOB_FN =
+            "function(S,id,files,text,send,o){"
+            + "var slot='__floataiJob_'+o.slot;"
+            + "if(location.hostname!==S.host||window[slot]===id)return;"
+            + "window[slot]=id;var B=FloatAIBridge;"
+            + "function report(r){if(live())B[o.cb](r);}"
+            + "function live(){return window[slot]===id;}"
+            + "function clean(t){return (t||'').replace(/\\s+/g,' ').trim();}"
+            + "function ed(){for(var i=0;i<S.ed.length;i++){var e=document.querySelector(S.ed[i]);if(e)return e;}return null;}"
+            + "function prev(){var n=document.querySelectorAll(S.prev).length;var e=ed();var box=e&&e.closest(S.box);"
+            + "if(box)n+=box.querySelectorAll('img,[class*=\"file-preview\"],[class*=\"attachment\"],[data-testid*=\"thumbnail\"]').length;return n;}"
+            + "function sendBtn(){for(var i=0;i<S.send.length;i++){var b=document.querySelector(S.send[i]);if(b)return b;}return null;}"
+            + "function blob(f){var bin=atob(f[0]),a=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);return new File([a],f[2],{type:f[1],lastModified:Date.now()});}"
+            + "function hasText(){var e=ed();if(!e)return false;var v=e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent);return clean(v).indexOf(clean(text).slice(0,24))>=0;}"
+            + "function type(k,cb){if(!live())return;if(!text||hasText()){cb(true);return;}var e=ed();if(!e){cb(false);return;}"
+            + "try{e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
+            + "if(k===0){document.execCommand('insertText',false,text);}"
+            + "else if(k===1){var dt=new DataTransfer();dt.setData('text/plain',text);e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}"
+            + "else{text.split('\\n').forEach(function(l){var p=document.createElement('p');if(l)p.textContent=l;else p.appendChild(document.createElement('br'));e.appendChild(p);});"
+            + "e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));}}catch(x){}"
+            + "setTimeout(function(){if(hasText())cb(true);else if(k<2)type(k+1,cb);else cb(false);},400);}"
+            + "var tries=0,last=null,stable=0,need=o.wait?3:0;"
+            + "(function wait(){if(!live())return;var e=ed();"
+            + "if(e&&e===last&&document.readyState==='complete')stable++;else{stable=0;last=e;}"
+            + "if(!e||stable<need){if(++tries>120){report('noeditor');return;}setTimeout(wait,500);return;}"
+            + "var i=0,ok=0;"
+            + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,files.length?600:0);return;}var file;try{file=blob(files[i++]);}catch(err){next();return;}paste(file,1);}"
+            + "function paste(file,attempt){if(!live())return;var e=ed();if(!e){setTimeout(function(){paste(file,attempt);},500);return;}"
+            + "var before=prev();"
+            + "try{var dt=new DataTransfer();dt.items.add(file);e.focus();e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}catch(err){next();return;}"
+            + "var n=0;(function c(){if(!live())return;if(prev()>before){ok++;setTimeout(next,400);return;}"
+            + "if(++n>32){if(attempt<3)paste(file,attempt+1);else setTimeout(next,300);return;}setTimeout(c,250);})();}"
+            + "function finish(){if(!live())return;var all=ok===files.length;"
+            + "type(0,function(typed){if(!live())return;"
+            + "if(!all){report('unknown');return;}"
+            + "if(text&&!typed){report('notext');return;}"
+            + "if(!send){report(text?'ready':(files.length?'attached':'typed'));return;}"
+            + "var n=0,fixes=0;(function w(){if(!live())return;var b=sendBtn();"
+            + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){"
+            + "if(text&&!hasText()){if(++fixes>3){report('notext');return;}type(0,function(){setTimeout(w,300);});return;}"
+            + "b.click();report('sent');return;}"
+            + "if(++n>300){report('nosend');return;}setTimeout(w,300);})();});}"
+            + "next();})();}";
+
+    /** Answer watcher, run in the page: see {@link #watchJs}. */
+    private static final String WATCH_FN =
+            "function(S){"
+            + "if(location.hostname!==S.host||window.__floataiWatch3)return;"
+            + "window.__floataiWatch3=1;"
             + "var B=FloatAIBridge,last=-1,active=false,changed=0,sawStop=false,said='',saidAt=0;"
             + "function clean(t){return (t||'').replace(/\\s+/g,' ').trim();}"
-            + "function resp(){var r=document.querySelectorAll('model-response');return r.length?r[r.length-1]:null;}"
-            + "function answer(el){if(!el)return '';var m=el.querySelectorAll('message-content');var c=(m.length?m[m.length-1]:el).cloneNode(true);"
-            + "var th=c.querySelectorAll('model-thoughts,[class*=\"thought\"]');for(var i=0;i<th.length;i++)th[i].remove();return clean(c.textContent);}"
-            + "function stopShown(){return !!document.querySelector('button[aria-label*=\"Stop\" i],button.stop,.send-button.stop,mat-icon[fonticon=\"stop\"],[data-mat-icon-name=\"stop\"]');}"
+            + "function resp(){var r=document.querySelectorAll(S.resp);return r.length?r[r.length-1]:null;}"
+            + "function answer(el){if(!el)return '';var m=el.querySelectorAll(S.answer);var c=(m.length?m[m.length-1]:el).cloneNode(true);"
+            + "var th=c.querySelectorAll(S.thoughts);for(var i=0;i<th.length;i++)th[i].remove();return clean(c.textContent);}"
+            + "function stopShown(){return !!document.querySelector(S.stop);}"
             + "setInterval(function(){"
             + "var el=resp(),len=el?el.textContent.length:0,now=Date.now(),stop=stopShown();"
             + "if(stop)sawStop=true;"
@@ -66,10 +105,20 @@ public final class WebSetup {
             + "var ans=answer(el),quiet=now-changed;"
             + "if(!stop&&((ans&&quiet>(sawStop?2500:6000))||quiet>90000)){active=false;said='';"
             + "B.state('done',(ans||clean(el?el.textContent:'')).slice(0,220));return;}"
-            + "if(now-saidAt>=4000){var p=ans?'Writing the answer…':clean(el?el.textContent:'').replace(/\\b(Show|Hide) thinking\\b/ig,'').trim();"
+            + "if(now-saidAt>=4000){var p=ans?'Writing the answer…':clean(el?el.textContent:'').replace(/\\b(Show|Hide) thinking\\b|Thought process/ig,'').trim();"
             + "if(p.length>110)p='…'+p.slice(-110);"
             + "if(p&&p!==said){said=p;saidAt=now;B.state('progress',p);}}"
-            + "},1000);})();";
+            + "},1000);}";
+
+    /**
+     * Watches the last answer and tells the app (FloatAIBridge.state): start; progress (what the AI
+     * is doing, e.g. its thinking line, at most every 4 s); done (the start of the answer itself,
+     * without the thinking). Done only once it has stopped (its Stop button is gone) and nothing new
+     * came for a moment, so a pause while thinking isn't taken for the answer.
+     */
+    static String watchJs(Site site) {
+        return "(" + WATCH_FN + ")(" + site.js + ");";
+    }
 
     static final String IS_TYPING_JS =
             "(function(){var a=document.activeElement;return !!a&&(a.isContentEditable"
@@ -78,46 +127,18 @@ public final class WebSetup {
     private WebSetup() { }
 
     /**
-     * Builds the script that pastes an attachment (optional), types the prompt (optional)
-     * and presses Send (optional). Reports back through FloatAIBridge.result(...).
+     * The job script: waits for the message box ([wait]: a page that may still be starting must
+     * have finished loading and kept the same box for 1.5 s), pastes the files one after another
+     * (a picture that doesn't show up within 8 s is pasted again, 3 tries), puts [text] in and checks
+     * it's there (typing, else pasting, else writing it in), and if [send] and every picture showed up,
+     * presses Send as soon as allowed (waits for uploads, up to 90 s), putting the prompt back first
+     * if the box lost it meanwhile. Safe to run again and again: it runs once per page for [id], in
+     * its [slot] ("share" / "compose"), and stops if a newer job started there.
+     * files: {base64, mime, name}. Reports through FloatAIBridge.[cb](...):
+     * sent / ready / attached / typed / unknown / notext / nosend / noeditor.
      */
-    static String composeJs(String b64, String mime, String name, String text, boolean send) {
-        return "(function(b64,mime,name,text,send){var B=FloatAIBridge;"
-             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
-             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
-             + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
-             + "uploader-file-preview,.file-preview-container > *').length;}"
-             + "function sendBtn(){return document.querySelector('button.send-button')"
-             + "||document.querySelector('button[aria-label*=\"Send\" i]')"
-             + "||document.querySelector('button[aria-label*=\"G\\u00f6nder\" i]');}"
-             + "var e=ed();if(!e){B.result('noeditor');return;}"
-             + "function step2(okSend){"
-             + "if(text){e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
-             + "document.execCommand('insertText',false,text);}"
-             + "if(!send||!okSend){B.result(b64?(okSend?'attached':'unknown'):'typed');return;}"
-             + "var n=0;(function w(){var b=sendBtn();"
-             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();B.result('sent');return;}"
-             + "if(++n>60){B.result('nosend');return;}setTimeout(w,300);})();}"
-             + "if(!b64){step2(true);return;}"
-             + "try{var bin=atob(b64),arr=new Uint8Array(bin.length);"
-             + "for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);"
-             + "var f=new File([arr],name,{type:mime,lastModified:Date.now()});"
-             + "var dt=new DataTransfer();dt.items.add(f);var before=prev();e.focus();"
-             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
-             + "var n=0;(function c(){if(prev()>before){setTimeout(function(){step2(true);},500);return;}"
-             + "if(++n>20){step2(false);return;}setTimeout(c,250);})();"
-             + "}catch(err){B.result('error:'+err.message);}"
-             + "})(" + (b64 == null ? "null" : "\"" + b64 + "\"") + ","
-             + jsString(mime == null ? "image/jpeg" : mime) + ","
-             + jsString(name == null ? "screenshot.jpg" : name) + ","
-             + (text == null ? "null" : jsString(text)) + "," + send + ");";
-    }
-
-    /**
-     * Pastes several files into the message box, one after another (each waits for the previous
-     * one to show up). files: {base64, mime, name}. Reports 'attached' or 'unknown'.
-     */
-    static String attachFilesJs(java.util.List<String[]> files) {
+    static String jobJs(Site site, int id, java.util.List<String[]> files, String text, boolean send,
+                        String slot, String cb, boolean wait) {
         StringBuilder arr = new StringBuilder("[");
         for (int i = 0; i < files.size(); i++) {
             String[] f = files.get(i);
@@ -126,93 +147,30 @@ public final class WebSetup {
                .append(jsString(f[2])).append(']');
         }
         arr.append(']');
-        return "(function(files){var B=FloatAIBridge;"
-             + "function ed(){return document.querySelector('rich-textarea .ql-editor')"
-             + "||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
-             + "function prev(){return document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],"
-             + "uploader-file-preview,.file-preview-container > *').length;}"
-             + "var e=ed();if(!e){B.result('noeditor');return;}"
-             + "var i=0,ok=0;"
-             + "function next(){if(i>=files.length){B.result(ok===files.length?'attached':'unknown');return;}"
-             + "var f=files[i++];try{var bin=atob(f[0]),a=new Uint8Array(bin.length);"
-             + "for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);"
-             + "var file=new File([a],f[2],{type:f[1],lastModified:Date.now()});"
-             + "var dt=new DataTransfer();dt.items.add(file);var before=prev();e.focus();"
-             + "e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
-             + "var n=0;(function c(){if(prev()>before){ok++;setTimeout(next,300);return;}"
-             + "if(++n>16){setTimeout(next,300);return;}setTimeout(c,250);})();"
-             + "}catch(err){next();}}"
-             + "next();})(" + arr + ");";
+        return "(" + JOB_FN + ")(" + site.js + "," + id + "," + arr + "," + (text == null ? "null" : jsString(text))
+                + "," + send + ",{slot:" + jsString(slot) + ",cb:" + jsString(cb) + ",wait:" + wait + "});";
     }
 
-    /**
-     * For pictures shared to Float AI. Safe to run again and again (the app re-runs it on every
-     * page load and every few seconds until it reports back): it only works on Gemini's page,
-     * runs once per page for job [id], and stops if a newer job started.
-     * 1. Waits (up to a minute) until the page has finished loading and the message box has
-     *    stayed the same for 1.5 s: pictures pasted while Gemini is still starting are lost.
-     * 2. Pastes the files one after another; a picture that doesn't show up within 8 s is pasted
-     *    again (up to 3 tries).
-     * 3. Puts [text] (optional) in the message box and checks it's there (typing, else pasting it,
-     *    else writing it in directly).
-     * 4. If [send] and every picture showed up: presses Send as soon as Gemini allows it (it waits
-     *    for uploads; up to 90 s), first putting the prompt back if the box lost it meanwhile.
-     * Reports through FloatAIBridge.shareResult(...): sent / ready / attached / unknown / notext / nosend / noeditor.
-     */
-    private static final String SHARE_FN =
-            "function(id,files,text,send){"
-            + "if(location.hostname!=='gemini.google.com'||window.__floataiShare===id)return;"
-            + "window.__floataiShare=id;var B=FloatAIBridge;"
-            + "function live(){return window.__floataiShare===id;}"
-            + "function clean(t){return (t||'').replace(/\\s+/g,' ').trim();}"
-            + "function ed(){return document.querySelector('rich-textarea .ql-editor')||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');}"
-            + "function prev(){var n=document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:image\"],uploader-file-preview,.file-preview-container > *').length;var e=ed();"
-            + "var box=e&&e.closest('input-area-v2,input-container,.input-area,.input-area-container,fieldset,form');"
-            + "if(box)n+=box.querySelectorAll('img,[class*=\"file-preview\"],[class*=\"attachment\"]').length;return n;}"
-            + "function sendBtn(){return document.querySelector('button.send-button')||document.querySelector('button[aria-label*=\"Send\" i]')||document.querySelector('button[aria-label*=\"Gönder\" i]');}"
-            + "function blob(f){var bin=atob(f[0]),a=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);return new File([a],f[2],{type:f[1],lastModified:Date.now()});}"
-            + "function hasText(){var e=ed();if(!e)return false;var v=e.value!==undefined&&e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent);return clean(v).indexOf(clean(text).slice(0,24))>=0;}"
-            + "function type(k,cb){if(!live())return;if(!text||hasText()){cb(true);return;}var e=ed();if(!e){cb(false);return;}"
-            + "try{e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
-            + "if(k===0){document.execCommand('insertText',false,text);}"
-            + "else if(k===1){var dt=new DataTransfer();dt.setData('text/plain',text);e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}"
-            + "else{text.split('\\n').forEach(function(l){var p=document.createElement('p');if(l)p.textContent=l;else p.appendChild(document.createElement('br'));e.appendChild(p);});"
-            + "e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));}}catch(x){}"
-            + "setTimeout(function(){if(hasText())cb(true);else if(k<2)type(k+1,cb);else cb(false);},400);}"
-            + "var tries=0,last=null,stable=0;"
-            + "(function wait(){if(!live())return;var e=ed();"
-            + "if(e&&e===last&&document.readyState==='complete')stable++;else{stable=0;last=e;}"
-            + "if(stable<3){if(++tries>120){B.shareResult('noeditor');return;}setTimeout(wait,500);return;}"
-            + "var i=0,ok=0;"
-            + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,600);return;}var file;try{file=blob(files[i++]);}catch(err){next();return;}paste(file,1);}"
-            + "function paste(file,attempt){if(!live())return;var e=ed();if(!e){setTimeout(function(){paste(file,attempt);},500);return;}"
-            + "var before=prev();"
-            + "try{var dt=new DataTransfer();dt.items.add(file);e.focus();e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}catch(err){next();return;}"
-            + "var n=0;(function c(){if(!live())return;if(prev()>before){ok++;setTimeout(next,400);return;}"
-            + "if(++n>32){if(attempt<3)paste(file,attempt+1);else setTimeout(next,300);return;}setTimeout(c,250);})();}"
-            + "function finish(){if(!live())return;var all=ok===files.length;"
-            + "type(0,function(typed){if(!live())return;"
-            + "if(!all){B.shareResult('unknown');return;}"
-            + "if(text&&!typed){B.shareResult('notext');return;}"
-            + "if(!send){B.shareResult(text?'ready':'attached');return;}"
-            + "var n=0,fixes=0;(function w(){if(!live())return;var b=sendBtn();"
-            + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){"
-            + "if(text&&!hasText()){if(++fixes>3){B.shareResult('notext');return;}type(0,function(){setTimeout(w,300);});return;}"
-            + "b.click();B.shareResult('sent');return;}"
-            + "if(++n>300){B.shareResult('nosend');return;}setTimeout(w,300);})();});}"
-            + "next();})();}";
-
-    static String shareJs(int id, java.util.List<String[]> files, String text, boolean send) {
-        StringBuilder arr = new StringBuilder("[");
-        for (int i = 0; i < files.size(); i++) {
-            String[] f = files.get(i);
-            if (i > 0) arr.append(',');
-            arr.append("[\"").append(f[0]).append("\",").append(jsString(f[1])).append(',')
-               .append(jsString(f[2])).append(']');
-        }
-        arr.append(']');
-        return "(" + SHARE_FN + ")(" + id + "," + arr + "," + (text == null ? "null" : jsString(text)) + "," + send + ");";
+    /** Pictures shared to Float AI (re-run until it reports through shareResult). */
+    static String shareJs(Site site, int id, java.util.List<String[]> files, String text, boolean send) {
+        return jobJs(site, id, files, text, send, "share", "shareResult", true);
     }
+
+    /** A screenshot (optional) with a prompt (optional), sent (optional); reports through result. */
+    static String composeJs(Site site, String b64, String mime, String name, String text, boolean send) {
+        java.util.List<String[]> files = new java.util.ArrayList<>();
+        if (b64 != null) files.add(new String[]{b64, mime == null ? "image/jpeg" : mime, name == null ? "screenshot.jpg" : name});
+        return jobJs(site, nextId(), files, text, send, "compose", "result", false);
+    }
+
+    /** Pastes picked files; reports 'attached' or 'unknown' through result. */
+    static String attachFilesJs(Site site, java.util.List<String[]> files) {
+        return jobJs(site, nextId(), files, null, false, "compose", "result", false);
+    }
+
+    private static int lastId = 0;
+    /** A new job number (a page runs each job number once). */
+    static synchronized int nextId() { return ++lastId; }
 
     @SuppressLint("SetJavaScriptEnabled")
     public static void configure(WebView w, Context ctx, PageListener listener) {
@@ -259,8 +217,8 @@ public final class WebSetup {
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
                 if (!scheme.equals("http") && !scheme.equals("https")) return true; // intent://, etc.
                 String host = u.getHost() == null ? "" : u.getHost();
-                if (isGoogleHost(host)) return false; // stay inside
-                // Other links (sources Gemini cites) open in the normal browser.
+                if (Site.inside(host)) return false; // stay inside (the AI sites and their sign-in)
+                // Other links (sources the AI cites) open in the normal browser.
                 try {
                     Intent i = new Intent(Intent.ACTION_VIEW, u);
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

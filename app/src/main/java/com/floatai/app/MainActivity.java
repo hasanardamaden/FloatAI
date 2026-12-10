@@ -22,8 +22,9 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 /**
- * Gemini full screen (also what you see in Boox split view), with the same toolbar as the
+ * Gemini / Claude full screen (also what you see in Boox split view), with the same toolbar as the
  * floating window. In split view, Shot captures the other half of the screen (your book).
+ * Each AI has its own page; switching keeps the other one open.
  */
 public class MainActivity extends Activity {
 
@@ -33,6 +34,9 @@ public class MainActivity extends Activity {
     static MainActivity current;
 
     private WebView web;
+    private Site site;
+    private final java.util.Map<String, WebView> webs = new java.util.HashMap<>();
+    private android.widget.FrameLayout pages;
     private LinearLayout toolbarRow;
     private ValueCallback<Uri[]> fileCallback;
 
@@ -59,10 +63,44 @@ public class MainActivity extends Activity {
         line.setBackgroundColor(Color.BLACK);
         root.addView(line, new LinearLayout.LayoutParams(-1, Toolbar.dp(this, 2)));
 
-        web = new WebView(this);
-        WebSetup.configure(web, this, null);
-        web.addJavascriptInterface(new Bridge(), "FloatAIBridge");
-        web.setWebChromeClient(new WebChromeClient() {
+        pages = new android.widget.FrameLayout(this);
+        root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+
+        String url = getIntent().getStringExtra(EXTRA_URL);
+        Site s = Site.forUrl(url);
+        switchTo(s != null ? s : Site.get(Prefs.ai(this)), s != null ? url : null);
+
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
+    }
+
+    /** Shows [s]'s page, creating it the first time ([url]: the page to open then); the other stays open. */
+    private void switchTo(Site s, String url) {
+        WebView w = webs.get(s.key);
+        if (w == null) {
+            w = makeWeb(s);
+            webs.put(s.key, w);
+            pages.addView(w, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            w.loadUrl(url != null ? url : s.url);
+        }
+        boolean changed = s != site;
+        site = s;
+        web = w;
+        for (WebView o : webs.values()) o.setVisibility(o == w ? View.VISIBLE : View.INVISIBLE);
+        if (changed) {
+            Prefs.setAi(this, s.key);
+            if (toolbarRow != null) Toolbar.build(this, toolbarRow, Toolbar.SCREEN, actions);
+        }
+    }
+
+    private WebView makeWeb(Site s) {
+        WebView w = new WebView(this);
+        WebSetup.configure(w, this, null);
+        w.addJavascriptInterface(new Bridge(s), "FloatAIBridge");
+        w.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 Uri pending = FileUtil.takePending();
@@ -79,16 +117,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
-
-        String url = getIntent().getStringExtra(EXTRA_URL);
-        web.loadUrl(url != null ? url : WebSetup.GEMINI_URL);
-
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
-        }
+        return w;
     }
 
     private final Toolbar.Actions actions = new Toolbar.Actions() {
@@ -101,7 +130,9 @@ public class MainActivity extends Activity {
             if (!FileUtil.startFirst(MainActivity.this, FileUtil.docIntents(), REQ_DOC)) toast("No file picker found");
         }
         @Override public void prompt(int index) { runPrompt(index); }
-        @Override public void newChat() { web.loadUrl(WebSetup.GEMINI_URL); }
+        @Override public void newChat() { web.loadUrl(site.url); }
+        @Override public void ai(String key) { switchTo(Site.get(key), null); }
+        @Override public String currentAi() { return site != null ? site.key : Prefs.ai(MainActivity.this); }
         @Override public void floatMode() { goFloating(); }
         @Override public void settings() { startActivity(new Intent(MainActivity.this, SettingsActivity.class)); }
         @Override public void size() { }
@@ -151,14 +182,17 @@ public class MainActivity extends Activity {
         else requestShot(p.attach == Prefs.ATTACH_CROP, idx);
     }
 
-    /** Pastes an attachment and/or types + sends a prompt in this screen's Gemini page. */
+    /** Pastes an attachment and/or types + sends a prompt in the AI page shown now. */
     void compose(String b64, String mime, String name, String text, boolean send) {
-        if (web != null) web.evaluateJavascript(WebSetup.composeJs(b64, mime, name, text, send), null);
+        if (web != null) web.evaluateJavascript(WebSetup.composeJs(site, b64, mime, name, text, send), null);
     }
 
     private class Bridge {
+        private final Site from;
+        Bridge(Site from) { this.from = from; }
+
         @JavascriptInterface
-        public void result(String r) { runOnUiThread(() -> OverlayService.showResult(MainActivity.this, r)); }
+        public void result(String r) { runOnUiThread(() -> OverlayService.showResult(MainActivity.this, from, r)); }
 
         @JavascriptInterface
         public void state(String kind, String snippet) { }
@@ -218,9 +252,9 @@ public class MainActivity extends Activity {
                     if (big != null) {
                         FileUtil.setPending(this, big);
                         toast("Too large to paste: " + android.text.TextUtils.join(", ", tooBig)
-                                + ". Tap Gemini's + → Upload for it.");
+                                + ". Use " + site.name + "'s own attach button: it's picked automatically.");
                     }
-                    if (!files.isEmpty()) web.evaluateJavascript(WebSetup.attachFilesJs(files), null);
+                    if (!files.isEmpty()) web.evaluateJavascript(WebSetup.attachFilesJs(site, files), null);
                 });
             }).start();
         }
@@ -232,14 +266,17 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String url = intent.getStringExtra(EXTRA_URL);
-        if (url != null && web != null && !url.equals(web.getUrl())) web.loadUrl(url);
+        Site s = Site.forUrl(url);
+        if (s == null || pages == null) return;
+        switchTo(s, url);
+        if (!url.equals(web.getUrl())) web.loadUrl(url);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         current = this;
-        if (web != null) web.getSettings().setTextZoom(Prefs.zoom(this));
+        for (WebView w : webs.values()) w.getSettings().setTextZoom(Prefs.zoom(this));
         Toolbar.build(this, toolbarRow, Toolbar.SCREEN, actions); // picks up Settings changes
     }
 
@@ -258,7 +295,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
-        if (web != null) web.destroy();
+        for (WebView w : webs.values()) w.destroy();
+        webs.clear();
         super.onDestroy();
     }
 

@@ -19,6 +19,10 @@ public final class Prefs {
     static final String K_BUBBLE_X = "bubble_x", K_BUBBLE_Y = "bubble_y";
     /** Name of the prompt used for pictures shared to Float AI ("" = none, just attach). */
     static final String K_SHARE_PROMPT = "share_prompt";
+    /** The AI shown in the window (Site key). */
+    static final String K_AI = "ai";
+    /** The AI that pictures shared from other apps (e.g. Snap Note) go to (Site key). */
+    static final String K_SHARE_AI = "share_ai";
 
     /** Built-in toolbar buttons that can be hidden: key → label. */
     static final String[][] TOOLBAR = {
@@ -76,6 +80,11 @@ public final class Prefs {
         } catch (Exception ignored) { }
         return out;
     }
+
+    static String ai(Context c) { return Site.get(get(c).getString(K_AI, Site.GEMINI)).key; }
+    static void setAi(Context c, String key) { get(c).edit().putString(K_AI, key).apply(); }
+    static String shareAi(Context c) { return Site.get(get(c).getString(K_SHARE_AI, Site.GEMINI)).key; }
+    static void setShareAi(Context c, String key) { get(c).edit().putString(K_SHARE_AI, key).apply(); }
 
     static String sharePromptName(Context c) { return get(c).getString(K_SHARE_PROMPT, ""); }
     static void setSharePromptName(Context c, String name) {

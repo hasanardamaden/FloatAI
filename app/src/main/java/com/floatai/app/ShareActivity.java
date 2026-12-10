@@ -13,7 +13,7 @@ import java.util.List;
 
 /**
  * Invisible: receives pictures shared from other apps (Share → Float AI, or Snap Note's "Ask AI"),
- * copies them in, and hands them to the floating window, which pastes them into Gemini with the
+ * copies them in, and hands them to the floating window, which pastes them into the chosen AI (Gemini or Claude) with the
  * prompt chosen in Settings → "Pictures shared to Float AI".
  */
 public class ShareActivity extends Activity {
@@ -39,8 +39,9 @@ public class ShareActivity extends Activity {
             return;
         }
         boolean quick = getIntent().getBooleanExtra(EXTRA_QUICK, false);
-        Toast.makeText(this, quick ? "Asking Gemini in the background. The AI bubble shows ✓ when the answer is ready."
-                        : uris.size() == 1 ? "Sending to Gemini…" : "Sending " + uris.size() + " pictures to Gemini…",
+        String ai = Site.get(Prefs.shareAi(this)).name;
+        Toast.makeText(this, quick ? "Asking " + ai + " in the background. The AI bubble shows ✓ when the answer is ready."
+                        : uris.size() == 1 ? "Sending to " + ai + "…" : "Sending " + uris.size() + " pictures to " + ai + "…",
                 quick ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
         // Copy while this screen is open: the permission to read the pictures lasts only that long.
         new Thread(() -> {

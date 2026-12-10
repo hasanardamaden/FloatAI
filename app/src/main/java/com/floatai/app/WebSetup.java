@@ -14,7 +14,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.webkit.WebSettingsCompat;
-import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.util.Collections;
@@ -40,27 +39,6 @@ public final class WebSetup {
           + "s.textContent=" + jsString(EINK_CSS) + ";"
           + "(document.head||document.documentElement).appendChild(s);})();";
 
-    /**
-     * Keeps the Claude page working while its window is closed: the page is told it's still on
-     * screen, and screen-update callbacks (requestAnimationFrame) also run without a screen. A fully
-     * hidden page stops those, and Claude's sending waits for them (it sent only once you looked).
-     */
-    static final String AWAKE_JS =
-            "(function(){if(location.hostname!=='claude.ai'||window.__floataiAwake)return;window.__floataiAwake=1;"
-            + "try{var hd=Object.getOwnPropertyDescriptor(Document.prototype,'hidden');"
-            + "function hidden(){try{return hd.get.call(document);}catch(e){return false;}}"
-            + "Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});"
-            + "Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});"
-            + "function stop(e){e.stopImmediatePropagation();}"
-            + "window.addEventListener('visibilitychange',stop,true);document.addEventListener('visibilitychange',stop,true);"
-            + "var raf=window.requestAnimationFrame.bind(window),caf=window.cancelAnimationFrame.bind(window),n=0,map={};"
-            + "window.requestAnimationFrame=function(cb){var id=++n,e={};map[id]=e;"
-            + "e.r=raf(function(ts){if(map[id]===e){delete map[id];clearTimeout(e.t);cb(ts);}});"
-            + "e.t=setTimeout(function(){if(map[id]===e){delete map[id];caf(e.r);cb(performance.now());}},hidden()?50:250);"
-            + "return id;};"
-            + "window.cancelAnimationFrame=function(id){var e=map[id];if(e){delete map[id];caf(e.r);clearTimeout(e.t);}};"
-            + "}catch(x){}})();";
-
     /** Shared-pictures / prompt job, run in the page: see {@link #jobJs}. */
     private static final String JOB_FN =
             "function(S,id,files,text,send,o){"
@@ -75,7 +53,9 @@ public final class WebSetup {
             + "if(box)n+=box.querySelectorAll('img,[class*=\"file-preview\"],[class*=\"attachment\"],[data-testid*=\"thumbnail\"]').length;return n;}"
             + "function sendBtn(){for(var i=0;i<S.send.length;i++){var b=document.querySelector(S.send[i]);if(b)return b;}return null;}"
             + "function blob(f){var bin=atob(f[0]),a=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);return new File([a],f[2],{type:f[1],lastModified:Date.now()});}"
-            + "function hasText(){var e=ed();if(!e)return false;var v=e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent);return clean(v).indexOf(clean(text).slice(0,24))>=0;}"
+            + "function boxText(){var e=ed();return e?clean(e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent)):'';}"
+            + "function hasText(){return !!ed()&&boxText().indexOf(clean(text).slice(0,24))>=0;}"
+            + "function went(){return !!document.querySelector(S.stop)||!boxText();}"
             + "function type(k,cb){if(!live())return;if(!text||hasText()){cb(true);return;}var e=ed();if(!e){cb(false);return;}"
             + "try{e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
             + "if(k===0){document.execCommand('insertText',false,text);}"
@@ -87,23 +67,32 @@ public final class WebSetup {
             + "(function wait(){if(!live())return;var e=ed();"
             + "if(e&&e===last&&document.readyState==='complete')stable++;else{stable=0;last=e;}"
             + "if(!e||stable<need){if(++tries>120){report('noeditor');return;}setTimeout(wait,500);return;}"
-            + "var i=0,ok=0;"
+            + "var i=0,ok=0,base=prev();"
             + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,files.length?600:0);return;}var file;try{file=blob(files[i++]);}catch(err){next();return;}paste(file,1);}"
             + "function paste(file,attempt){if(!live())return;var e=ed();if(!e){setTimeout(function(){paste(file,attempt);},500);return;}"
             + "var before=prev();"
             + "try{var dt=new DataTransfer();dt.items.add(file);e.focus();e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}catch(err){next();return;}"
             + "var n=0;(function c(){if(!live())return;if(prev()>before){ok++;setTimeout(next,400);return;}"
-            + "if(++n>32){if(attempt<3)paste(file,attempt+1);else setTimeout(next,300);return;}setTimeout(c,250);})();}"
-            + "function finish(){if(!live())return;var all=ok===files.length;"
+            + "if(++n>(S.once?16:32)){if(attempt<3&&!S.once)paste(file,attempt+1);else setTimeout(next,300);return;}setTimeout(c,250);})();}"
+            + "function finish(){if(!live())return;"
+            + "var m=0;(function settle(){if(!live())return;var all=ok>=files.length||prev()-base>=files.length;"
+            + "if(!all&&S.once&&++m<12){setTimeout(settle,500);return;}"
             + "type(0,function(typed){if(!live())return;"
-            + "if(!all){report('unknown');return;}"
+            + "if(!all&&!S.once){report('unknown');return;}"
             + "if(text&&!typed){report('notext');return;}"
             + "if(!send){report(text?'ready':(files.length?'attached':'typed'));return;}"
-            + "var n=0,fixes=0;(function w(){if(!live())return;var b=sendBtn();"
+            + "var n=0,fixes=0,tries=0;(function w(){if(!live())return;var b=sendBtn();"
             + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){"
             + "if(text&&!hasText()){if(++fixes>3){report('notext');return;}type(0,function(){setTimeout(w,300);});return;}"
-            + "b.click();report('sent');return;}"
-            + "if(++n>300){report('nosend');return;}setTimeout(w,300);})();});}"
+            + "b.click();tries++;"
+            + "if(!S.verify){report('sent');return;}"
+            + "var k=0;(function v(){if(!live())return;if(went()){report('sent');return;}"
+            + "if(++k<10){setTimeout(v,300);return;}"
+            + "if(tries>=3){report('nosend');return;}"
+            + "if(tries===2){var e=ed();if(e){e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));}"
+            + "setTimeout(function(){if(went())report('sent');else w();},800);return;}"
+            + "w();})();return;}"
+            + "if(++n>300){report('nosend');return;}setTimeout(w,300);})();});})();}"
             + "next();})();}";
 
     /** Answer watcher, run in the page: see {@link #watchJs}. */
@@ -223,14 +212,6 @@ public final class WebSetup {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
         }
 
-        // Claude: keep working when the window is closed (before the page's own scripts, where
-        // supported; also at every page start below).
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            try {
-                WebViewCompat.addDocumentStartJavaScript(w, AWAKE_JS, Collections.singleton("https://claude.ai"));
-            } catch (Exception ignored) { }
-        }
-
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(w, true);
@@ -260,13 +241,11 @@ public final class WebSetup {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                view.evaluateJavascript(AWAKE_JS, null);
                 view.evaluateJavascript(INJECT_CSS_JS, null);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                view.evaluateJavascript(AWAKE_JS, null);
                 view.evaluateJavascript(INJECT_CSS_JS, null);
                 CookieManager.getInstance().flush();
                 if (listener != null) listener.onPageFinished(view, url);

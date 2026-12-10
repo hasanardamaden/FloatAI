@@ -158,7 +158,7 @@ public class OverlayService extends Service {
         quickJob = false;
         showPanel();
         applyPageVisibility();
-        toast(name(shareSite) + " didn't load in time. Check the window (are you signed in?).");
+        toast(name(shareSite) + " hasn't sent it yet. Check the window (are you signed in?).");
     };
 
     /**
@@ -303,15 +303,17 @@ public class OverlayService extends Service {
             Site target = Site.get(Prefs.shareAi(this));
             switchTo(target, null);
             if (quick && !panelShown) {
-                if (ready.contains(target.key)) {
-                    // The page is loaded: work invisibly.
+                if (ready.contains(target.key) && target.worksHidden) {
+                    // The page is loaded (and works hidden): work invisibly.
                     startGhost();
                     if (bubble != null) bubble.setText("…");
                     main.postDelayed(ghostFallback, 20_000);
                 } else {
-                    // Fresh start: show the page while it loads, hide it once the question is sent.
+                    // Fresh start, or Claude (it sends only while on screen): show the page while
+                    // it attaches and sends, hide it once the question is sent.
                     showQuickWindow();
-                    toast("Starting " + target.name + "… the window closes by itself once your question is sent.");
+                    toast((ready.contains(target.key) ? "Sending to " : "Starting ") + target.name
+                            + "… the window closes by itself once your question is sent.");
                 }
             } else {
                 showPanel();
@@ -961,6 +963,13 @@ public class OverlayService extends Service {
         main.removeCallbacks(ghostFallback);
     }
 
+    /** Hides the quick-share window after sending, unless you started using it meanwhile. */
+    private final Runnable hideQuick = () -> {
+        if (!quickShown) return;
+        quickShown = false;
+        hidePanel();
+    };
+
     /** Shows the window for a quick share; it hides again by itself once the question is sent. */
     private void showQuickWindow() {
         showPanel();
@@ -985,11 +994,13 @@ public class OverlayService extends Service {
                     // below ends the invisible running a moment later); otherwise show why.
                     if (!sent) { endGhost(); showPanel(); }
                 } else if (quickShown) {
-                    // Shown only while the page loaded: hide it again (unless it failed).
-                    quickShown = false;
-                    if (sent) hidePanel();
+                    // Shown only while the page loaded / sent: hide it again (unless it failed).
+                    // Claude: a moment later, so its page finishes sending while on screen.
+                    if (!sent) quickShown = false;
+                    else if (from.worksHidden) { quickShown = false; hidePanel(); }
+                    else main.postDelayed(hideQuick, 1500);
                 }
-                if (sent && quickJob && !panelShown && bubble != null) {
+                if (sent && quickJob && bubble != null) {
                     bubble.setText("…");
                     toast("Sent. The bubble shows ✓ when the answer is ready.");
                 }
@@ -1360,7 +1371,12 @@ public class OverlayService extends Service {
         wm.updateViewLayout(panel, panelLp);
         CookieManager.getInstance().flush();
         // Still sending (or Send just pressed)? The page keeps running, invisibly, until it's sent.
-        if (sendingAny() || justSent()) {
+        // Claude's page doesn't send while hidden: it goes on when you open the window again.
+        boolean hiddenStops = false;
+        for (Site s : Site.ALL) if (sending(s) && !s.worksHidden) hiddenStops = true;
+        if (hiddenStops) {
+            toast("Claude sends only while its window is open: it goes on when you open it again.");
+        } else if (sendingAny() || justSent()) {
             startGhost();
             pagesSettled();
         }
@@ -1478,6 +1494,7 @@ public class OverlayService extends Service {
         stopShare();
         main.removeCallbacks(composeTimeout);
         main.removeCallbacks(settle);
+        main.removeCallbacks(hideQuick);
         composeSite = null;
         ghost = false;
         ready.clear();

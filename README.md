@@ -3,7 +3,8 @@
 Puts the Gemini and Claude websites, signed in with **your own accounts and subscriptions**, in a floating window on Android e-ink tablets (Boox).
 
 - **Gemini | Claude** at the start of the toolbar switches between the two. Each has its own page, and the one you leave stays open, so an answer there keeps coming in.
-- Closing the window while a question is still being sent to Gemini doesn't stop it: the page keeps running invisibly until it's sent. Claude's page only sends while it's on screen, so for Claude (Quick AI included) the window shows while the pictures and prompt go in, and closes by itself once Claude has really taken the message (checked: the message box empties; if a click doesn't take, Send is pressed again, then Enter). Each picture is pasted into Claude once.
+- Closing the window while a question is still being sent to Gemini doesn't stop it: the page keeps running invisibly until it's sent. Claude's page only sends while it's on screen, so for Claude (Quick AI included) the window shows while the pictures and prompt go in, and closes by itself once Claude has really taken the message (checked for up to 45 s: Stop shows, the box empties, your message appears or the chat gets its address; if the press didn't take, Enter once; never pressed twice). Pictures go into Claude all in one go, through its file input like its own file picker (else one paste holding all), and only once its page is on screen.
+- The note next to the bubble: "working…" while the window is closed, "✓ answer ready" for 10 s. A tap anywhere else puts it away.
 
 - The round **AI** bubble stays on top of every app. Tap it to show or hide the window, and drag it to move it.
 - **Works with Snap Note's fast pen.** Float AI tells Snap Note where its bubble and answer note are, so pen taps on them reach Float AI, and Snap Note pauses its pen while Float AI's window or crop screen is open.

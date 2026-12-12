@@ -106,6 +106,8 @@ public class OverlayService extends Service {
     private Site popupSite;
     /** The note says the AI is still working (not that the answer is ready). */
     private boolean popupWorking;
+    /** You tapped the "working" note away: no more of them until the answer is ready. */
+    private boolean progressDismissed;
     /** When the window was last closed, and which AI it was showing. */
     private long hiddenAt;
     private Site hiddenSite;
@@ -1005,7 +1007,9 @@ public class OverlayService extends Service {
                     toast("Sent. The bubble shows ✓ when the answer is ready.");
                 }
                 quickJob = false;
-                showResult(OverlayService.this, from, r);
+                if ("unknown".equals(r)) toast("The pictures didn't attach to " + from.name
+                        + ". Add them with its + button, then press Send.");
+                else showResult(OverlayService.this, from, r);
                 pagesSettled();
             });
         }
@@ -1055,12 +1059,17 @@ public class OverlayService extends Service {
             return;
         }
         if ("start".equals(kind)) {
+            progressDismissed = false;
             if (!panelShown) bubble.setText("…");
         } else if ("progress".equals(kind)) {
             // Window closed: show what the AI is doing (e.g. its thinking line) next to the bubble.
             if (panelShown) return;
             bubble.setText("…");
-            if (Prefs.popup(this)) { showPopup(from, from.name + " is working…", snippet, 0); popupWorking = true; }
+            // (Not again for this answer if you tapped the note away.)
+            if (Prefs.popup(this) && !progressDismissed) {
+                showPopup(from, from.name + " is working…", snippet, 0);
+                popupWorking = true;
+            }
         } else if ("done".equals(kind)) {
             if (seen) {
                 bubble.setText("AI");
@@ -1069,7 +1078,8 @@ public class OverlayService extends Service {
             }
             if (panelShown) { toast(from.name + "'s answer is ready: tap " + from.name + " above."); return; }
             bubble.setText("✓");
-            if (Prefs.popup(this)) showPopup(from, "✓ " + from.name + "'s answer is ready", snippet, 30_000);
+            progressDismissed = false;
+            if (Prefs.popup(this)) showPopup(from, "✓ " + from.name + "'s answer is ready", snippet, 10_000);
             else hidePopup();
         }
     }
@@ -1437,13 +1447,21 @@ public class OverlayService extends Service {
         popup.setEllipsize(TextUtils.TruncateAt.END);
         popup.setPadding(dp(12), dp(10), dp(12), dp(10));
         popup.setBackground(box(Color.WHITE, 3, 12));
+        // A tap anywhere else puts the note away (the tap still goes where you tapped).
+        popup.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() != MotionEvent.ACTION_OUTSIDE) return false;
+            if (popupWorking) progressDismissed = true;
+            main.post(this::hidePopup);
+            return true;
+        });
         popup.setOnClickListener(v -> {
             if (popupSite != null) switchTo(popupSite, null);
             showPanel();
         });
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
         boolean bubbleOnRight = bubbleLp.x > dm.widthPixels / 2;

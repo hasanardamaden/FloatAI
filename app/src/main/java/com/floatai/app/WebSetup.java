@@ -47,60 +47,75 @@ public final class WebSetup {
             + "window[slot]=id;var B=FloatAIBridge;"
             + "function report(r){if(live())B[o.cb](r);}"
             + "function live(){return window[slot]===id;}"
+            + "function later(f,ms){setTimeout(function(){if(live())f();},ms);}"
             + "function clean(t){return (t||'').replace(/\\s+/g,' ').trim();}"
             + "function ed(){for(var i=0;i<S.ed.length;i++){var e=document.querySelector(S.ed[i]);if(e)return e;}return null;}"
             + "function prev(){var n=document.querySelectorAll(S.prev).length;var e=ed();var box=e&&e.closest(S.box);"
             + "if(box)n+=box.querySelectorAll('img,[class*=\"file-preview\"],[class*=\"attachment\"],[data-testid*=\"thumbnail\"]').length;return n;}"
+            + "function pics(){var e=ed(),box=e&&(e.closest(S.box)||e.parentElement);"
+            + "return document.images.length+document.querySelectorAll(S.prev).length+(box?box.querySelectorAll('[style*=\"background-image\"],canvas').length:0);}"
             + "function sendBtn(){for(var i=0;i<S.send.length;i++){var b=document.querySelector(S.send[i]);if(b)return b;}return null;}"
+            + "function usable(b){return !!b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true';}"
             + "function blob(f){var bin=atob(f[0]),a=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);return new File([a],f[2],{type:f[1],lastModified:Date.now()});}"
             + "function boxText(){var e=ed();return e?clean(e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent)):'';}"
             + "function hasText(){return !!ed()&&boxText().indexOf(clean(text).slice(0,24))>=0;}"
-            + "function went(){return !!document.querySelector(S.stop)||!boxText();}"
-            + "function type(k,cb){if(!live())return;if(!text||hasText()){cb(true);return;}var e=ed();if(!e){cb(false);return;}"
+            + "function nMsgs(){return S.msgs?document.querySelectorAll(S.msgs).length:0;}"
+            + "function type(k,cb){if(!text||hasText()){cb(true);return;}var e=ed();if(!e){cb(false);return;}"
             + "try{e.focus();var s=window.getSelection();s.selectAllChildren(e);s.collapseToEnd();"
             + "if(k===0){document.execCommand('insertText',false,text);}"
             + "else if(k===1){var dt=new DataTransfer();dt.setData('text/plain',text);e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}"
             + "else{text.split('\\n').forEach(function(l){var p=document.createElement('p');if(l)p.textContent=l;else p.appendChild(document.createElement('br'));e.appendChild(p);});"
             + "e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));}}catch(x){}"
-            + "setTimeout(function(){if(hasText())cb(true);else if(k<2)type(k+1,cb);else cb(false);},400);}"
-            + "var tries=0,last=null,stable=0,need=o.wait?3:0;"
-            + "(function wait(){if(!live())return;var e=ed();"
-            + "if(e&&e===last&&document.readyState==='complete')stable++;else{stable=0;last=e;}"
-            + "if(!e||stable<need){if(++tries>120){report('noeditor');return;}setTimeout(wait,500);return;}"
-            + "var i=0,ok=0,base=prev();"
-            + "function next(){if(!live())return;if(i>=files.length){setTimeout(finish,files.length?600:0);return;}var file;try{file=blob(files[i++]);}catch(err){next();return;}paste(file,1);}"
-            + "function paste(file,attempt){if(!live())return;var e=ed();if(!e){setTimeout(function(){paste(file,attempt);},500);return;}"
+            + "later(function(){if(hasText())cb(true);else if(k<2)type(k+1,cb);else cb(false);},400);}"
+            + "var list=[];for(var f=0;f<files.length;f++){try{list.push(blob(files[f]));}catch(x){}}"
+            + "var i=0,ok=0,presses=0,fixes=0;"
+            + "var tries=0,last=null,stable=0,need=o.wait?3:(S.visible?2:0);"
+            + "(function wait(){var e=ed();"
+            + "if(e&&e===last&&document.readyState==='complete'&&(!S.visible||document.visibilityState==='visible'))stable++;else{stable=0;last=e;}"
+            + "if(!e||stable<need){if(++tries>(S.visible?720:120)){report('noeditor');return;}later(wait,500);return;}"
+            + "if(S.attach==='all')attachAll();else next();})();"
+            + "function next(){if(i>=list.length){later(function(){finish(ok===files.length);},list.length?600:0);return;}paste(list[i++],1);}"
+            + "function paste(file,attempt){var e=ed();if(!e){later(function(){paste(file,attempt);},500);return;}"
             + "var before=prev();"
             + "try{var dt=new DataTransfer();dt.items.add(file);e.focus();e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}catch(err){next();return;}"
-            + "var n=0;(function c(){if(!live())return;if(prev()>before){ok++;setTimeout(next,400);return;}"
-            + "if(++n>(S.once?16:32)){if(attempt<3&&!S.once)paste(file,attempt+1);else setTimeout(next,300);return;}setTimeout(c,250);})();}"
-            + "function finish(){if(!live())return;"
-            + "var m=0;(function settle(){if(!live())return;var all=ok>=files.length||prev()-base>=files.length;"
-            + "if(!all&&S.once&&++m<12){setTimeout(settle,500);return;}"
-            + "type(0,function(typed){if(!live())return;"
-            + "if(!all&&!S.once){report('unknown');return;}"
+            + "var n=0;(function c(){if(prev()>before){ok++;later(next,400);return;}"
+            + "if(++n>32){if(attempt<3)paste(file,attempt+1);else later(next,300);return;}later(c,250);})();}"
+            + "function attachAll(){if(!list.length){finish(files.length===0);return;}"
+            + "var before=pics(),how=0;"
+            + "function put(){var inp=null;if(how===0)for(var k=0;k<S.input.length&&!inp;k++)inp=document.querySelector(S.input[k]);"
+            + "try{var dt=new DataTransfer();list.forEach(function(x){dt.items.add(x);});"
+            + "if(inp){inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));}"
+            + "else{how=1;var e=ed();e.focus();e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));}}catch(x){}"
+            + "var n=0;(function c(){if(pics()>before){later(function(){finish(list.length===files.length);},1500);return;}"
+            + "if(++n<48){later(c,250);return;}"
+            + "if(how===0){how=1;put();return;}"
+            + "finish(false);})();}"
+            + "put();}"
+            + "function finish(all){type(0,function(typed){"
+            + "if(!all){report('unknown');return;}"
             + "if(text&&!typed){report('notext');return;}"
             + "if(!send){report(text?'ready':(files.length?'attached':'typed'));return;}"
-            + "var n=0,fixes=0,tries=0;(function w(){if(!live())return;var b=sendBtn();"
-            + "if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){"
-            + "if(text&&!hasText()){if(++fixes>3){report('notext');return;}type(0,function(){setTimeout(w,300);});return;}"
-            + "b.click();tries++;"
+            + "press();});}"
+            + "function press(){var b=sendBtn();"
+            + "if(usable(b)){"
+            + "if(text&&!hasText()){if(++fixes>3){report('notext');return;}type(0,function(){later(press,300);});return;}"
+            + "var msgs=nMsgs(),path=location.pathname;b.click();"
             + "if(!S.verify){report('sent');return;}"
-            + "var k=0;(function v(){if(!live())return;if(went()){report('sent');return;}"
-            + "if(++k<10){setTimeout(v,300);return;}"
-            + "if(tries>=3){report('nosend');return;}"
-            + "if(tries===2){var e=ed();if(e){e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));}"
-            + "setTimeout(function(){if(went())report('sent');else w();},800);return;}"
-            + "w();})();return;}"
-            + "if(++n>300){report('nosend');return;}setTimeout(w,300);})();});})();}"
-            + "next();})();}";
+            + "var k=0,entered=false;(function v(){"
+            + "if(document.querySelector(S.stop)||!boxText()||nMsgs()>msgs||location.pathname!==path){report('sent');return;}"
+            + "if(++k===27&&!entered&&usable(sendBtn())&&hasText()){entered=true;var e=ed();"
+            + "try{e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));}catch(x){}}"
+            + "if(k<150){later(v,300);return;}"
+            + "report('nosend');})();return;}"
+            + "if(++presses>300){report('nosend');return;}later(press,300);}"
+            + "}";
 
     /** Answer watcher, run in the page: see {@link #watchJs}. */
     private static final String WATCH_FN =
             "function(S){"
             + "if(location.hostname!==S.host||window.__floataiWatch4)return;"
             + "window.__floataiWatch4=1;"
-            + "var B=FloatAIBridge,last=-1,active=false,changed=0,sawStop=false,said='',saidAt=0,doneKey=null;"
+            + "var B=FloatAIBridge,last=-1,active=false,changed=0,textAt=0,sawStop=false,stuck=false,said='',saidAt=0,doneKey=null;"
             + "function clean(t){return (t||'').replace(/\\s+/g,' ').trim();}"
             + "function resp(){var r=document.querySelectorAll(S.resp);return r.length?r[r.length-1]:null;}"
             + "function answer(el){if(!el)return '';var m=el.querySelectorAll(S.answer);var c=(m.length?m[m.length-1]:el).cloneNode(true);"
@@ -110,11 +125,12 @@ public final class WebSetup {
             + "setInterval(function(){"
             + "var el=resp(),len=el?el.textContent.length:0,now=Date.now(),stop=stopShown(),ans=answer(el);"
             + "if(last<0){last=len;doneKey=key(ans);return;}"
-            + "if(len!==last){if(active||(len>last&&key(ans)!==doneKey)){changed=now;if(!active){active=true;B.state('start','');}}last=len;}"
-            + "if(stop){sawStop=true;changed=now;if(!active){active=true;B.state('start','');}}"
+            + "if(!stop)stuck=false;"
+            + "if(len!==last){if(active||(len>last&&key(ans)!==doneKey)){changed=now;textAt=now;if(!active){active=true;B.state('start','');}}last=len;}"
+            + "if(stop&&!stuck){sawStop=true;changed=now;if(!active){active=true;textAt=now;B.state('start','');}}"
             + "if(!active)return;"
             + "var quiet=now-changed;"
-            + "if(!stop&&((ans&&quiet>(sawStop?2500:6000))||quiet>90000)){active=false;said='';var was=sawStop;sawStop=false;"
+            + "if((!stop&&((ans&&quiet>(sawStop?2500:6000))||quiet>90000))||(ans&&now-textAt>45000)){if(stop)stuck=true;active=false;said='';var was=sawStop;sawStop=false;"
             + "if(ans&&key(ans)===doneKey&&!was){B.state('idle','');return;}"
             + "doneKey=key(ans);B.state('done',(ans||clean(el?el.textContent:'')).slice(0,220));return;}"
             + "if(now-saidAt>=4000){var p=ans&&key(ans)!==doneKey?'Writing the answer…':clean(el?el.textContent:'').replace(/\\b(Show|Hide) thinking\\b|Thought process/ig,'').trim();"
@@ -140,12 +156,15 @@ public final class WebSetup {
 
     /**
      * The job script: waits for the message box ([wait]: a page that may still be starting must
-     * have finished loading and kept the same box for 1.5 s), pastes the files one after another
-     * (a picture that doesn't show up within 8 s is pasted again, 3 tries), puts [text] in and checks
-     * it's there (typing, else pasting, else writing it in), and if [send] and every picture showed up,
-     * presses Send as soon as allowed (waits for uploads, up to 90 s), putting the prompt back first
-     * if the box lost it meanwhile. Safe to run again and again: it runs once per page for [id], in
-     * its [slot] ("share" / "compose"), and stops if a newer job started there.
+     * have finished loading and kept the same box for 1.5 s; Claude: also until it's on screen).
+     * Gemini: pastes the files one after another (one that doesn't show up within 8 s is pasted
+     * again, 3 tries). Claude: all files in one go through its file input (else one paste holding
+     * all), the other way once if nothing shows up. Then puts [text] in and checks it's there
+     * (typing, else pasting, else writing it in), and if [send] and the pictures showed up, presses
+     * Send as soon as allowed (waits for uploads, up to 90 s), putting the prompt back first if the
+     * box lost it meanwhile. Claude: 'sent' only once it really went (up to 45 s; Enter once if the
+     * press didn't take; never pressed twice). Safe to run again and again: it runs once per page
+     * for [id], in its [slot] ("share" / "compose"), and stops if a newer job started there.
      * files: {base64, mime, name}. Reports through FloatAIBridge.[cb](...):
      * sent / ready / attached / typed / unknown / notext / nosend / noeditor.
      */

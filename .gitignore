@@ -2,3 +2,5 @@ build/
 .gradle/
 app/build/
 local.properties
+qa/*.js
+qa/classes/

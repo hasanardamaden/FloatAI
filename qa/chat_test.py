@@ -1,0 +1,76 @@
+from pathlib import Path
+import json
+import shutil
+from playwright.sync_api import sync_playwright
+job = Path('qa/job.js').read_text()
+status = Path('qa/status.js').read_text()
+with sync_playwright() as p:
+    chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    browser = p.chromium.launch(executable_path=chrome)
+    ctx = browser.new_context(offline=True, service_workers="block", viewport={'width':820,'height':1000})
+    page = ctx.new_page()
+    # Fully synthetic pages. Browser requests are intercepted before reaching any network.
+    ctx.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body='<html><body></body></html>'))
+    errors = []
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    def setup(textarea=False, upload=True, draft='', action='stop', url='https://chatgpt.com/', partial=False):
+        page.goto(url)
+        tag = '<textarea id="prompt-textarea">'+draft+'</textarea>' if textarea else '<div id="prompt-textarea" contenteditable="true">'+draft+'</div>'
+        file = '<input type="file" multiple id="upload-files" />' if upload else ''
+        page.set_content('<form>'+tag+file+'<button type="button" data-testid="send-button">Send</button></form>')
+        page.evaluate("""opts=>{
+          window.clicks=0; window.log=[]; window.files=[]; window.FloatAIChat={postMessage:m=>log.push(m)};
+          const timer=window.setTimeout.bind(window);
+          window.setTimeout=(f,t)=>timer(f,Math.max(t/25,1));
+          const add=fs=>{for (let f of fs){window.files.push(f.name);
+             if(opts.partial && window.files.length===2) break;
+             const chip = document.createElement("div");
+             chip.setAttribute("data-testid","file-thumbnail");
+             chip.innerHTML='<button type="button" aria-label="Remove file"></button>';
+             document.querySelector('form').appendChild(chip);
+          }};
+          const input=document.querySelector('input');
+          if(input)input.onchange=e=>add(input.files);
+          const ed=document.getElementById('prompt-textarea');
+          ed.onpaste = e => {e.preventDefault();add(e.clipboardData.files)};
+          document.querySelector('button').onclick=e=>{
+            window.clicks++;
+            if(opts.action==='stop') e.target.setAttribute('data-testid','stop-button');
+          }
+        }""",{"action":action,"partial":partial})
+        page.evaluate(status)
+    def run(name, result, n=0, text='Çözümü göster.', send=True, clicks=0, repeat=False,**kwargs):
+        setup(**kwargs)
+        files=[['eA==','image/png','photo%d.png'%i] for i in range(n)]
+        src=job+'({},10,'+json.dumps(files)+','+json.dumps(text)+','+json.dumps(send)+',{slot:"share",cb:"shareResult"})'
+        assert page.evaluate(src)
+        if repeat: assert page.evaluate(src)
+        page.wait_for_function("window.log.some(s=>s.startsWith('shareResult:'))",timeout=5000)
+        out=page.evaluate('({clicks,files,log})')
+        assert out['clicks']==clicks and [x for x in out['log'] if x.startswith('shareResult:')]==['shareResult:'+result], (name,out)
+        if result not in ['draft','unknown']: assert out['files']==[f[-1] for f in files]
+        print('PASS',name,flush=True)
+    run('Two files, one click even after reinjection','sent',2,clicks=1,repeat=True)
+    page.evaluate("document.querySelector('[data-testid=stop-button]').remove();for(let i=0;i<6;i++)window.__floatStatus()")
+    assert page.evaluate("log.filter(s=>s.startsWith('state:'))")==['state:start','state:done']
+    print('PASS status only, delivered once',flush=True)
+    run('Clipboard paste fallback','attached',2,upload=False,text=None,send=False)
+    run('Manual prompt with picture','ready',1,send=False,textarea=True)
+    run('Text-only prompt','sent',clicks=1,textarea=True)
+    run('Existing draft preserved','draft',2,draft='Keep this message')
+    assert page.evaluate('document.querySelector("#prompt-textarea").innerText')=='Keep this message'
+    run('Partial preview never sends','unknown',2,partial=True)
+    run('No retry on unconfirmed click','checksend',1,action='noop',clicks=1)
+    run('Text and file with a non-Latin prompt','sent',1,text='元の数式を説明してください',clicks=1)
+    setup(url='https://auth.openai.com/')
+    assert page.evaluate(job+'({},11,[],"test",true,{slot:"compose",cb:"result"})')==False
+    assert page.evaluate('window.clicks===0 && !window.__floatStatus && !window.log.length')
+    print('PASS no uploads, typing or status on login pages',flush=True)
+    # A full-screen compose must use the other callback, not conclude a pending share.
+    setup()
+    assert page.evaluate(job+'({},4,[],"hello",false,{slot:"compose",cb:"result"})')
+    page.wait_for_function("window.log.includes('result:ready')",timeout=5000)
+    assert page.evaluate('window.clicks===0 && window.log.length===1')
+    print("PASS manual compose callback",flush=True)
+    assert not errors,errors
+    browser.close()

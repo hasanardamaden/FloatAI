@@ -22,6 +22,15 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Check the ChatGPT composer in offline Chrome
+        if: github.ref == 'refs/heads/boox-improvements'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser-test"
+          "$RUNNER_TEMP/browser-test/bin/pip" install -q playwright==1.58.0
+          javac -d qa/classes app/src/main/java/com/floatai/app/ChatGpt.java qa/Render.java
+          java -cp qa/classes com.floatai.app.Render
+          "$RUNNER_TEMP/browser-test/bin/python" qa/chat_test.py
+
       - name: Build
         run: |
           set -o pipefail

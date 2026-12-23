@@ -1,67 +1,26 @@
-name: Build APK
-
+name: Publish verified APK
 on:
   push:
-  workflow_dispatch:
-
+    branches: [publish-v3.16]
 permissions:
+  actions: read
   contents: write
-
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Check the ChatGPT composer in offline Chrome
-        if: github.ref == 'refs/heads/boox-improvements'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/browser-test"
-          "$RUNNER_TEMP/browser-test/bin/pip" install -q playwright==1.58.0
-          javac -d qa/classes app/src/main/java/com/floatai/app/ChatGpt.java qa/Render.java
-          java -cp qa/classes com.floatai.app.Render
-          "$RUNNER_TEMP/browser-test/bin/python" qa/chat_test.py
-
-      - name: Build
-        run: |
-          set -o pipefail
-          gradle --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
-
-      - name: Save build log on failure (branch build-log)
-        if: failure() && github.ref != 'refs/heads/boox-improvements'
-        run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@users.noreply.github.com"
-          cp build.log /tmp/build.log
-          git checkout --orphan build-log
-          git rm -rf --cached . > /dev/null
-          cp /tmp/build.log build.log
-          git add build.log
-          git commit -m "build log"
-          git push -f origin build-log
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk FloatAI.apk
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: FloatAI-apk
-          path: FloatAI.apk
-
-      - name: Publish to Releases (direct download link)
-        if: github.ref != 'refs/heads/boox-improvements'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Float AI (latest build)
-          files: FloatAI.apk
-          make_latest: true
+          run-id: 51455670650
+          github-token: ${{ github.token }}
+      - name: Verify and publish the tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'd8b57cb4252e67b34556ead81a610d62c92a3b6a74030b1d8b3cec3a8f7dc120  FloatAI.apk' | sha256sum --check
+          gh release create v3.16 'FloatAI.apk' --repo hasanardamaden/FloatAI --target 714b08724ea549909ee4c69ca3fde4852b465b7b --title 'Float AI 3.16' --notes 'ChatGPT, Gemini and Claude start together on the left. Open Settings → AI buttons to show, hide or reorder the shortcuts for both floating and full-screen views. Your custom prompts and Snap Note sharing preference stay unchanged.' --latest
+      - name: Verify anonymous APK download
+        run: |
+          curl --retry 5 --retry-all-errors -fsSL 'https://github.com/hasanardamaden/FloatAI/releases/download/v3.16/FloatAI.apk' -o downloaded.apk
+          echo 'd8b57cb4252e67b34556ead81a610d62c92a3b6a74030b1d8b3cec3a8f7dc120  downloaded.apk' | sha256sum --check

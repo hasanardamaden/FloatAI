@@ -47,18 +47,27 @@ final class ChatGpt {
             """ + STOP + """
                 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
                 const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
-                const editor = () => document.querySelector('#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,textarea[name="prompt-textarea"]');
+                // During hydration a hidden textarea can precede the live rich-text editor.
+                function shown(selector) {
+                    for (const node of document.querySelectorAll(selector)) {
+                        if (node.getClientRects().length && !node.closest('[inert],[aria-hidden="true"]') &&
+                                getComputedStyle(node).visibility === 'visible') return node;
+                    }
+                    return null;
+                }
+                const editor = () => shown('#prompt-textarea[contenteditable="true"]') ||
+                    shown('textarea#prompt-textarea,textarea[name="prompt-textarea"]');
                 const read = e => clean(e.tagName === 'TEXTAREA' ? e.value : e.innerText);
                 const visible = () => document.visibilityState === 'visible';
-                const submit = () => document.querySelector('button[data-testid="send-button"],button[aria-label="Send prompt"],button[aria-label="İstem gönder"]');
+                const submit = () => shown('button[data-testid="send-button"],button[aria-label="Send prompt"],button[aria-label="İstem gönder"]');
                 const scope = e => e.closest('form,[data-testid="composer"],#thread-bottom') || e.parentElement;
                 function previews(e) {
                     const root = scope(e);
                     // One chip may have an image AND a remove control. Never count it twice.
                     return Math.max(
-                        root.querySelectorAll('button[aria-label*="remove file" i],button[aria-label*="remove attachment" i],button[aria-label*="remove image" i],button[aria-label*="kaldır" i]').length,
+                        root.querySelectorAll('button[aria-label="remove" i],button[aria-label*="remove file" i],button[aria-label*="remove attachment" i],button[aria-label*="remove image" i],button[aria-label*="kaldır" i]').length,
                         root.querySelectorAll('[data-testid="file-thumbnail"],[data-testid="attachment-preview"]').length,
-                        root.querySelectorAll('img[src^="blob:"],img[src^="data:image"],img[src*="/backend-api/files/"]').length
+                        root.querySelectorAll('img[src^="blob:"],img[src^="data:image/png"],img[src^="data:image/jpeg"],img[src*="/backend-api/files/"],img[src*=".oaiusercontent.com/"]').length
                     );
                 }
                 function attach(e) {
@@ -96,7 +105,7 @@ final class ChatGpt {
                     const start = Date.now();
                     while (Date.now() - start < 45000) {
                         e = editor();
-                        if (e && e === last && visible() && e.getClientRects().length && document.readyState === 'complete') break;
+                        if (e && e === last && visible() && document.readyState === 'complete') break;
                         last = e;
                         e = null;
                         await delay(400);
@@ -127,7 +136,8 @@ final class ChatGpt {
                     for (let i = 0; i < 160; i++) {
                         await delay(350);
                         e = editor();
-                        if (location.pathname !== path || running()) return 'changed';
+                        // A BOOX freeze may suspend the timer far beyond the job's lifetime.
+                        if (Date.now() - start >= 110000 || location.pathname !== path || running()) return 'changed';
                         if (!e || !visible()) continue;
                         if (read(e) !== clean(text) || previews(e) !== target) return 'changed';
                         const button = submit();

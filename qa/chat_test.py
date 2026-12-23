@@ -16,6 +16,8 @@ with sync_playwright() as p:
     def setup(textarea=False, upload=True, draft='', action='stop', url='https://chatgpt.com/', partial=False):
         page.goto(url)
         tag = '<textarea id="prompt-textarea">'+draft+'</textarea>' if textarea else '<div id="prompt-textarea" contenteditable="true">'+draft+'</div>'
+        # Model shadow inputs left behind when a web editor switches to rich text.
+        tag = '<textarea name="prompt-textarea" hidden>do not send</textarea>' + tag
         file = '<input type="file" multiple id="upload-files" />' if upload else ''
         page.set_content('<form>'+tag+file+'<button type="button" data-testid="send-button">Send</button></form>')
         page.evaluate("""opts=>{
@@ -47,6 +49,7 @@ with sync_playwright() as p:
         if repeat: assert page.evaluate(src)
         page.wait_for_function("window.log.some(s=>s.startsWith('shareResult:'))",timeout=5000)
         out=page.evaluate('({clicks,files,log})')
+        assert page.evaluate("document.querySelector('textarea[hidden]').value")== 'do not send'
         assert out['clicks']==clicks and [x for x in out['log'] if x.startswith('shareResult:')]==['shareResult:'+result], (name,out)
         if result not in ['draft','unknown']: assert out['files']==[f[-1] for f in files]
         print('PASS',name,flush=True)

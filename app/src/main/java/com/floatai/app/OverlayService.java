@@ -143,7 +143,6 @@ public class OverlayService extends Service {
      */
     private String shareJs;
     private boolean preparingShare;
-    private boolean chatJobStarted;
     /** The AI the current share goes to (Settings → "Shared pictures go to"). */
     private Site shareSite;
     /** Sites whose page has finished loading at least once (before that, scripts wait for it). */
@@ -156,9 +155,10 @@ public class OverlayService extends Service {
             // deliver a page-finished callback for an older page.
             if (w == null || Site.forUrl(w.getUrl()) != shareSite) return;
             if (shareSite.isChatGpt()) {
-                if (chatJobStarted) return;
-                chatJobStarted = true;
                 w.evaluateJavascript(shareJs, null);
+                // Do not inject a second copy after navigation. Release the large image
+                // payload while shareSite tracks this job until acknowledgement.
+                shareJs = null;
             } else {
                 w.evaluateJavascript(shareJs, null);
                 main.postDelayed(this, 3000);
@@ -166,14 +166,15 @@ public class OverlayService extends Service {
         }
     };
     private final Runnable shareTimeout = () -> {
-        if (shareJs == null) return;
+        if (shareSite == null) return;
+        Site target = shareSite;
         stopShare();
         endGhost();
         quickShown = false;
         quickJob = false;
         showPanel();
         applyPageVisibility();
-        toast(name(shareSite) + " hasn't sent it yet. Check the window (are you signed in?).");
+        toast(name(target) + " hasn't confirmed sending. Check the window before trying again.");
     };
 
     /**
@@ -309,7 +310,7 @@ public class OverlayService extends Service {
             j.target = requested == null ? site : Site.get(requested);
             capture(j);
         } else if (ACT_SHARE.equals(act)) {
-            if (preparingShare || shareJs != null) {
+            if (preparingShare || shareSite != null) {
                 toast("Still attaching the previous note. Try this one again in a moment.");
                 return START_NOT_STICKY;
             }
@@ -726,7 +727,7 @@ public class OverlayService extends Service {
     }
 
     private boolean sending(Site s) {
-        return s != null && ((shareJs != null && shareSite == s) || composeSite == s);
+        return s != null && (shareSite == s || composeSite == s);
     }
 
     private boolean sendingAny() {
@@ -987,7 +988,6 @@ public class OverlayService extends Service {
                 }
                 // Quick: always send (that's the point); otherwise as the prompt is set up.
                 shareSite = target;
-                chatJobStarted = false;
                 shareJs = WebSetup.shareJs(target, WebSetup.nextId(), files, p != null ? p.text : null,
                         p != null && (quick || p.autoSend));
                 // A page that's still loading gets the script when it finishes (see makeWeb).
@@ -1001,6 +1001,7 @@ public class OverlayService extends Service {
 
     private void stopShare() {
         shareJs = null;
+        shareSite = null;
         main.removeCallbacks(shareRetry);
         main.removeCallbacks(shareTimeout);
         main.removeCallbacks(ghostFallback);
@@ -1028,7 +1029,7 @@ public class OverlayService extends Service {
         @JavascriptInterface
         public void shareResult(String r) {
             main.post(() -> {
-                if (shareSite != from || shareJs == null) return;
+                if (shareSite != from) return;
                 stopShare();
                 boolean sent = "sent".equals(r);
                 if (sent) sentAt = SystemClock.uptimeMillis();
@@ -1049,8 +1050,8 @@ public class OverlayService extends Service {
                     toast("Sent. The bubble shows ✓ when the answer is ready.");
                 }
                 quickJob = false;
-                if ("unknown".equals(r)) toast("The pictures didn't attach to " + from.name
-                        + ". Add them with its + button, then press Send.");
+                if ("unknown".equals(r)) toast("Check the pictures in " + from.name
+                        + " before sending. Some attachments could not be confirmed.");
                 else showResult(OverlayService.this, from, r);
                 pagesSettled();
             });
@@ -1076,7 +1077,9 @@ public class OverlayService extends Service {
     /** Short feedback after pasting/sending; shared with the full-screen app. */
     static void showResult(Context c, Site s, String r) {
         String msg = null;
-        if ("attached".equals(r) || "sent".equals(r) || "ready".equals(r)) FileUtil.clearScreenshot(s);
+        if (s.isChatGpt() && ("attached".equals(r) || "sent".equals(r) || "ready".equals(r))) {
+            FileUtil.clearScreenshot(s);
+        }
         if ("attached".equals(r)) msg = "Added. Type your question and send.";
         else if ("draft".equals(r)) msg = "Finish the current draft or reply in ChatGPT, then try again.";
         else if ("changed".equals(r)) msg = "The draft changed. Review it before sending.";

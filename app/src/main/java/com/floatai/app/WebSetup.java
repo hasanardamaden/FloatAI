@@ -45,6 +45,7 @@ public final class WebSetup {
         WebViewCompat.addWebMessageListener(web, "FloatAIChat", Collections.singleton("https://chatgpt.com"),
                 (view, message, origin, mainFrame, reply) -> {
                     if (!mainFrame || Site.forUrl(origin.toString()) != site) return;
+                    if (message.getType() != androidx.webkit.WebMessageCompat.TYPE_STRING) return;
                     String event = message.getData();
                     if (event == null || event.length() > 48) return;
                     if (event.equals("state:start")) bridge.state("start", "");

@@ -51,7 +51,7 @@ public class FilesProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String sel, String[] args, String sort) {
         try {
             File f = fileFor(uri);
-            String shown = f.getName().replaceFirst("^picked_\\d+_", "");
+            String shown = f.getName().replaceFirst("^picked_(?:[a-f0-9-]{36}_)?\\d+_", "");
             MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
             c.addRow(new Object[]{shown, f.length()});
             return c;

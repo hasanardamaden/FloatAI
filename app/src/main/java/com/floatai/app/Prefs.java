@@ -33,6 +33,7 @@ public final class Prefs {
             {IconDrawable.NEW, "New chat"},
             {IconDrawable.SIZE, "Change size (floating window)"},
             {IconDrawable.FULL, "Full screen (floating window)"},
+            {Site.CHATGPT, "ChatGPT at the end of the toolbar (always visible when active)"},
     };
 
     static final int ATTACH_NONE = 0, ATTACH_SHOT = 1, ATTACH_CROP = 2;

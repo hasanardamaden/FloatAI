@@ -18,6 +18,11 @@ public class LaunchActivity extends Activity {
     private String act;
     private int prompt;
 
+    private boolean useCore() {
+        return !getIntent().getBooleanExtra(OverlayService.EXTRA_OWN_CAPTURE, false)
+                && CoreClient.installed(this);
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -37,7 +42,7 @@ public class LaunchActivity extends Activity {
         boolean needsCapture = OverlayService.ACT_SHOT.equals(act) || OverlayService.ACT_CROP.equals(act);
         OverlayService s = OverlayService.instance;
         // With Capture Core installed, it holds the screen capture (and asks "Start now?" itself).
-        if (needsCapture && !CoreClient.installed(this) && (s == null || !s.hasCapture())) {
+        if (needsCapture && !useCore() && (s == null || !s.hasCapture())) {
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
             startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE);
             return;
@@ -64,7 +69,7 @@ public class LaunchActivity extends Activity {
         i.setAction(OverlayService.ACTION_RUN);
         String a = act;
         if (data == null && (OverlayService.ACT_SHOT.equals(a) || OverlayService.ACT_CROP.equals(a))
-                && !CoreClient.installed(this)
+                && !useCore()
                 && (OverlayService.instance == null || !OverlayService.instance.hasCapture())) {
             // permission refused: show the floating window, or go back to the full-screen app
             if (getIntent().getBooleanExtra(OverlayService.EXTRA_TO_SCREEN, false)) {

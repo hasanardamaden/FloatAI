@@ -25,7 +25,7 @@ final class Toolbar {
         void doc();
         void prompt(int index);
         void newChat();
-        /** Show this AI's page (Site.GEMINI / Site.CLAUDE). */
+        /** Show this AI's page. */
         void ai(String key);
         /** The AI shown now. */
         String currentAi();
@@ -108,9 +108,10 @@ final class Toolbar {
 
     static void build(Context c, LinearLayout row, int mode, Actions a) {
         row.removeAllViews();
-        // Gemini | Claude: switch between the two pages (both stay open).
+        // Keep the original two providers and every existing action in place.
         String now = a.currentAi();
         for (Site s : Site.ALL) {
+            if (s.isChatGpt()) continue;
             View b = aiButton(c, s.name, s.key.equals(now));
             b.setOnClickListener(v -> { if (!s.key.equals(a.currentAi())) a.ai(s.key); });
             row.addView(b);
@@ -135,6 +136,13 @@ final class Toolbar {
         } else {
             add(c, row, IconDrawable.FLOAT, null, v -> a.floatMode());
             add(c, row, IconDrawable.SETTINGS, null, v -> a.settings());
+        }
+        // Appending here preserves the touch positions in both modes, including custom prompts.
+        Site chat = Site.get(Site.CHATGPT);
+        if (Prefs.showButton(c, chat.key) || chat.key.equals(now)) {
+            View b = aiButton(c, chat.name, chat.key.equals(now));
+            b.setOnClickListener(v -> { if (!chat.key.equals(a.currentAi())) a.ai(chat.key); });
+            row.addView(b);
         }
     }
 }

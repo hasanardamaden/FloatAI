@@ -15,14 +15,44 @@ import android.webkit.WebViewClient;
 
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
+import androidx.webkit.WebViewCompat;
 
 import java.util.Collections;
 
-/** Shared WebView setup + the scripts we run inside the Gemini and Claude pages. */
+/** Shared WebView setup + the scripts we run inside AI pages. */
 public final class WebSetup {
 
 
     public interface PageListener { void onPageFinished(WebView view, String url); }
+
+    interface Bridge {
+        void result(String result);
+        default void shareResult(String result) {}
+        void state(String kind, String snippet);
+    }
+
+    static void connect(WebView web, Site site, Bridge bridge) {
+        if (!site.isChatGpt()) {
+            web.addJavascriptInterface(bridge, "FloatAIBridge");
+            return;
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            android.widget.Toast.makeText(web.getContext(),
+                    "Update Android System WebView for ChatGPT attachments and prompt buttons.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        WebViewCompat.addWebMessageListener(web, "FloatAIChat", Collections.singleton("https://chatgpt.com"),
+                (view, message, origin, mainFrame, reply) -> {
+                    if (!mainFrame || Site.forUrl(origin.toString()) != site) return;
+                    String event = message.getData();
+                    if (event == null || event.length() > 48) return;
+                    if (event.equals("state:start")) bridge.state("start", "");
+                    else if (event.equals("state:done")) bridge.state("done", "");
+                    else if (event.startsWith("result:")) bridge.result(event.substring(7));
+                    else if (event.startsWith("shareResult:")) bridge.shareResult(event.substring(12));
+                });
+    }
 
     /** CSS for e-ink, AI pages only: animations/transitions finish instantly (1 ms, so pages that
      *  wait for "animation finished" events still work), no smooth scrolling. */
@@ -33,7 +63,7 @@ public final class WebSetup {
           + "::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#000}";
 
     private static final String INJECT_CSS_JS =
-            "(function(){var h=location.hostname;if(h!=='gemini.google.com'&&h!=='claude.ai')return;"
+            "(function(){var h=location.hostname;if(h!=='gemini.google.com'&&h!=='claude.ai'&&h!=='chatgpt.com')return;"
           + "if(document.getElementById('floatai-eink'))return;"
           + "var s=document.createElement('style');s.id='floatai-eink';"
           + "s.textContent=" + jsString(EINK_CSS) + ";"
@@ -43,7 +73,7 @@ public final class WebSetup {
     private static final String JOB_FN =
             "function(S,id,files,text,send,o){"
             + "var slot='__floataiJob_'+o.slot;"
-            + "if(location.hostname!==S.host||window[slot]===id)return;"
+            + "if(location.origin!=='https://'+S.host||window[slot]===id)return;"
             + "window[slot]=id;var B=FloatAIBridge;"
             + "function report(r){if(live())B[o.cb](r);}"
             + "function live(){return window[slot]===id;}"
@@ -145,6 +175,7 @@ public final class WebSetup {
      * came for a moment, so a pause while thinking isn't taken for the answer.
      */
     static String watchJs(Site site) {
+        if (site.isChatGpt()) return ChatGpt.WATCH;
         return "(" + WATCH_FN + ")(" + site.js + ");";
     }
 
@@ -178,7 +209,8 @@ public final class WebSetup {
                .append(jsString(f[2])).append(']');
         }
         arr.append(']');
-        return "(" + JOB_FN + ")(" + site.js + "," + id + "," + arr + "," + (text == null ? "null" : jsString(text))
+        String job = site.isChatGpt() ? ChatGpt.JOB : JOB_FN;
+        return "(" + job + ")(" + site.js + "," + id + "," + arr + "," + (text == null ? "null" : jsString(text))
                 + "," + send + ",{slot:" + jsString(slot) + ",cb:" + jsString(cb) + ",wait:" + wait + "});";
     }
 
@@ -204,7 +236,7 @@ public final class WebSetup {
     static synchronized int nextId() { return ++lastId; }
 
     @SuppressLint("SetJavaScriptEnabled")
-    public static void configure(WebView w, Context ctx, PageListener listener) {
+    static void configure(WebView w, Context ctx, Site site, PageListener listener) {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -216,7 +248,8 @@ public final class WebSetup {
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(false);
         s.setTextZoom(Prefs.zoom(ctx));
-        s.setUserAgentString(chromeLikeUserAgent(s.getUserAgentString()));
+        // ChatGPT uses the device's unchanged WebView identity and normal verification flow.
+        if (!site.isChatGpt()) s.setUserAgentString(chromeLikeUserAgent(s.getUserAgentString()));
 
         // Light theme only: dark mode on e-ink is slower and ghosts more.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
@@ -227,7 +260,7 @@ public final class WebSetup {
             WebSettingsCompat.setForceDark(s, WebSettingsCompat.FORCE_DARK_OFF);
         }
         // Don't announce "this is an embedded app" to Google's sign-in page.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+        if (!site.isChatGpt() && WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
         }
 
@@ -248,7 +281,8 @@ public final class WebSetup {
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
                 if (!scheme.equals("http") && !scheme.equals("https")) return true; // intent://, etc.
                 String host = u.getHost() == null ? "" : u.getHost();
-                if (Site.inside(host)) return false; // stay inside (the AI sites and their sign-in)
+                if (!req.isForMainFrame()) return false;
+                if (scheme.equals("https") && site.inside(host)) return false;
                 // Other links (sources the AI cites) open in the normal browser.
                 try {
                     Intent i = new Intent(Intent.ACTION_VIEW, u);
@@ -260,12 +294,12 @@ public final class WebSetup {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                view.evaluateJavascript(INJECT_CSS_JS, null);
+                if (Site.forUrl(url) == site) view.evaluateJavascript(INJECT_CSS_JS, null);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                view.evaluateJavascript(INJECT_CSS_JS, null);
+                if (Site.forUrl(url) == site) view.evaluateJavascript(INJECT_CSS_JS, null);
                 CookieManager.getInstance().flush();
                 if (listener != null) listener.onPageFinished(view, url);
             }

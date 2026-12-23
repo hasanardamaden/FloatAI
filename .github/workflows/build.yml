@@ -25,10 +25,10 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          gradle --no-daemon assembleRelease 2>&1 | tee build.log
+          gradle --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
 
       - name: Save build log on failure (branch build-log)
-        if: failure()
+        if: failure() && github.ref != 'refs/heads/boox-improvements'
         run: |
           git config user.name "build-bot"
           git config user.email "build-bot@users.noreply.github.com"
@@ -49,6 +49,7 @@ jobs:
           path: FloatAI.apk
 
       - name: Publish to Releases (direct download link)
+        if: github.ref != 'refs/heads/boox-improvements'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest

@@ -1,0 +1,156 @@
+package com.floatai.app;
+
+/**
+ * ChatGPT web. Only user-initiated jobs touch the composer. Status uses the Stop control,
+ * never the contents of a conversation. Sign-in pages receive neither script nor files.
+ */
+final class ChatGpt {
+    private ChatGpt() {}
+
+    private static final String STOP = """
+            function running() {
+                return !!document.querySelector('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Yanıt oluşturmayı durdur"]');
+            }
+            """;
+
+    static final String WATCH = """
+            (function() {
+                if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat || window.__floatStatus) return;
+            """ + STOP + """
+                let active = false, quiet = 0;
+                function check() {
+                    if (running()) {
+                        if (!active) FloatAIChat.postMessage('state:start');
+                        active = true;
+                        quiet = 0;
+                    } else if (active && ++quiet >= 3) {
+                        active = false;
+                        FloatAIChat.postMessage('state:done');
+                    }
+                }
+                window.__floatStatus = check;
+                check();
+                setInterval(check, 1000);
+            })();
+            """;
+
+    // Function signature matches WebSetup.jobJs. Deliberately never retry a click or a paste.
+    static final String JOB = """
+            function(unused, id, files, text, send, options) {
+                if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat) return false;
+                const slot = '__floatJob_' + options.slot;
+                if (window[slot] === id) return true;
+                window[slot] = id;
+                const report = result => FloatAIChat.postMessage(options.cb + ':' + result);
+                if (window.__floatBusy) { report('busy'); return true; }
+                window.__floatBusy = id;
+            """ + STOP + """
+                const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+                const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
+                const editor = () => document.querySelector('#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,textarea[name="prompt-textarea"]');
+                const read = e => clean(e.tagName === 'TEXTAREA' ? e.value : e.innerText);
+                const visible = () => document.visibilityState === 'visible';
+                const submit = () => document.querySelector('button[data-testid="send-button"],button[aria-label="Send prompt"],button[aria-label="İstem gönder"]');
+                const scope = e => e.closest('form,[data-testid="composer"],#thread-bottom') || e.parentElement;
+                function previews(e) {
+                    const root = scope(e);
+                    // One chip may have an image AND a remove control. Never count it twice.
+                    return Math.max(
+                        root.querySelectorAll('button[aria-label*="remove file" i],button[aria-label*="remove attachment" i],button[aria-label*="remove image" i],button[aria-label*="kaldır" i]').length,
+                        root.querySelectorAll('[data-testid="file-thumbnail"],[data-testid="attachment-preview"]').length,
+                        root.querySelectorAll('img[src^="blob:"],img[src^="data:image"],img[src*="/backend-api/files/"]').length
+                    );
+                }
+                function attach(e) {
+                    const data = new DataTransfer();
+                    for (const [b64, mime, name] of files) {
+                        const bin = atob(b64), bytes = new Uint8Array(bin.length);
+                        for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+                        data.items.add(new File([bytes], name, {type: mime}));
+                    }
+                    const input = document.querySelector('input#upload-files[type=file]') ||
+                        scope(e).querySelector('input[type=file][multiple]:not([webkitdirectory])');
+                    if (input && (input.multiple || files.length === 1)) {
+                        input.files = data.files;
+                        input.dispatchEvent(new Event('change', {bubbles: true}));
+                    } else {
+                        e.focus();
+                        e.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+                    }
+                }
+                function type(e) {
+                    e.focus();
+                    if (e.tagName === 'TEXTAREA') {
+                        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+                        setter.call(e, e.value + text);
+                        e.dispatchEvent(new Event('input', {bubbles: true}));
+                    } else {
+                        const sel = getSelection();
+                        sel.selectAllChildren(e);
+                        sel.collapseToEnd();
+                        document.execCommand('insertText', false, text);
+                    }
+                }
+                async function run() {
+                    let e, last;
+                    const start = Date.now();
+                    while (Date.now() - start < 45000) {
+                        e = editor();
+                        if (e && e === last && visible() && e.getClientRects().length && document.readyState === 'complete') break;
+                        last = e;
+                        e = null;
+                        await delay(400);
+                    }
+                    if (!e) return 'noeditor';
+                    const before = previews(e);
+                    // Auto-send must never include an unrelated draft or interrupt a previous turn.
+                    if (send && (read(e) || before || running())) return 'draft';
+                    const path = location.pathname;
+                    const target = before + files.length;
+                    if (files.length) {
+                        attach(e);
+                        for (let i = 0; i < 60; i++) {
+                            await delay(300);
+                            e = editor();
+                            if (e && previews(e) >= target) break;
+                        }
+                        if (!e || previews(e) < target) return 'unknown';
+                    }
+                    if (!e.isConnected || location.pathname !== path) return 'changed';
+                    if (text) {
+                        if (send && read(e)) return 'draft';
+                        type(e);
+                        await delay(450);
+                        if (!editor() || !read(editor()).includes(clean(text))) return 'notext';
+                    }
+                    if (!send) return text ? 'ready' : 'attached';
+                    for (let i = 0; i < 160; i++) {
+                        await delay(350);
+                        e = editor();
+                        if (location.pathname !== path || running()) return 'changed';
+                        if (!e || !visible()) continue;
+                        if (read(e) !== clean(text) || previews(e) !== target) return 'changed';
+                        const button = submit();
+                        if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true' ||
+                            scope(e).querySelector('[role="progressbar"],[aria-busy="true"]')) continue;
+                        button.click();
+                        for (let k = 0; k < 40; k++) {
+                            await delay(250);
+                            if (running()) {
+                                if (window.__floatStatus) window.__floatStatus();
+                                return 'sent';
+                            }
+                            if (editor() && !read(editor()) && location.pathname !== path) return 'sent';
+                        }
+                        return 'checksend';
+                    }
+                    return 'nosend';
+                }
+                run().catch(() => 'unknown').then(result => {
+                    window.__floatBusy = 0;
+                    report(result);
+                });
+                return true;
+            }
+            """;
+}

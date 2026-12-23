@@ -39,6 +39,7 @@ final class FileUtil {
             "application/rtf", "application/epub+zip"};
 
     private static Uri pending;
+    private static Site pendingSite;
     private static long pendingTime;
 
     static class Picked {
@@ -50,17 +51,24 @@ final class FileUtil {
 
     // ---------------------------------------------------------------- "last file" for Gemini's upload button
 
-    static void setPending(Context c, File f) {
+    static void setPending(Context c, File f, Site site) {
+        pendingSite = site;
         pending = FilesProvider.uriFor(c, f);
         pendingTime = SystemClock.elapsedRealtime();
     }
 
     /** The last screenshot/file, if it's recent; used once. */
-    static Uri takePending() {
-        if (pending == null || SystemClock.elapsedRealtime() - pendingTime > PENDING_MS) return null;
+    static Uri takePending(Site site) {
+        if (site != pendingSite || pending == null || SystemClock.elapsedRealtime() - pendingTime > PENDING_MS) return null;
         Uri u = pending;
         pending = null;
         return u;
+    }
+
+    static void clearScreenshot(Site site) {
+        if (pendingSite == site && pending != null && "screenshot.jpg".equals(pending.getLastPathSegment())) {
+            pending = null;
+        }
     }
 
     // ---------------------------------------------------------------- picker intents
@@ -132,9 +140,10 @@ final class FileUtil {
 
     // ---------------------------------------------------------------- copy / encode
 
-    /** Copies several picked files (replacing the previous batch). Call off the main thread. */
+    /** Give each job its own files. A second share must not replace a file still in use. */
     static List<Picked> copyAll(Context c, List<Uri> uris) {
-        File[] old = shareDir(c).listFiles((d, n) -> n.startsWith("picked_"));
+        final long cutoff = System.currentTimeMillis() - 30 * 60 * 1000L;
+        File[] old = shareDir(c).listFiles(f -> f.getName().startsWith("picked_") && f.lastModified() < cutoff);
         if (old != null) for (File f : old) f.delete();
         List<Picked> out = new ArrayList<>();
         for (int i = 0; i < uris.size(); i++) {
@@ -159,7 +168,7 @@ final class FileUtil {
         }
         if (mime == null) mime = "application/octet-stream";
         File dir = shareDir(c);
-        String prefix = "picked_" + index + "_";
+        String prefix = "picked_" + java.util.UUID.randomUUID() + "_" + index + "_";
 
         if (mime.startsWith("image/")) {
             String shown = "photo" + (index + 1) + ".jpg";
@@ -214,12 +223,12 @@ final class FileUtil {
 
     /** Base64 of a file, or null if it's too big to paste. */
     static String readBase64(File f) {
-        if (f == null || f.length() > MAX_PASTE) return null;
+        if (f == null || f.length() <= 0 || f.length() > MAX_PASTE) return null;
         try (FileInputStream in = new FileInputStream(f)) {
             byte[] bytes = new byte[(int) f.length()];
             int off = 0, n;
             while (off < bytes.length && (n = in.read(bytes, off, bytes.length - off)) > 0) off += n;
-            return Base64.encodeToString(bytes, Base64.NO_WRAP);
+            return off == bytes.length ? Base64.encodeToString(bytes, Base64.NO_WRAP) : null;
         } catch (Exception e) {
             return null;
         }

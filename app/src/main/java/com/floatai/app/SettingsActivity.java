@@ -72,8 +72,8 @@ public class SettingsActivity extends Activity {
         root.addView(text("When another app shares pictures to Float AI (Share → Float AI, or Snap Note's "
                 + "\"Ask AI\"), they open in the floating window, in the AI chosen here, with this prompt. "
                 + "If the prompt is set to send automatically, it's sent right away. Snap Note's \"Quick AI\" "
-                + "always sends it in the background: the window stays hidden and the AI bubble shows ✓ when "
-                + "the answer is ready.", 14, false));
+                + "sends the selected prompt. Claude and ChatGPT may briefly show the window while sending. "
+                + "ChatGPT shows status only in the bubble.", 14, false));
         shareAiButton = button("");
         shareAiButton.setOnClickListener(v -> chooseShareAi());
         root.addView(shareAiButton);
@@ -134,9 +134,9 @@ public class SettingsActivity extends Activity {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         root.addView(overlay);
 
-        Button signOut = button("Sign out (Gemini and Claude)");
+        Button signOut = button("Sign out (Gemini, Claude, ChatGPT)");
         signOut.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setMessage("Sign out of Gemini and Claude in Float AI?")
+                .setMessage("Sign out of Gemini, Claude and ChatGPT in Float AI?")
                 .setPositiveButton("Sign out", (d, w) -> {
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
@@ -150,8 +150,8 @@ public class SettingsActivity extends Activity {
                 "• Quick Settings: pull down the panel, tap the pencil/edit icon and drag the "
               + "\"Gemini\", \"Gemini shot\" and \"Gemini crop\" tiles in.\n"
               + "• Bubble: tap = show/hide, long-press = screenshot, drag = move.\n"
-              + "• Gemini / Claude at the start of the toolbar switch between the two. The other one stays "
-              + "open, so an answer there keeps coming in.\n"
+              + "• Gemini and Claude are at the start. Scroll to the end for ChatGPT. Each keeps its own page.\n"
+              + "• For ChatGPT, sign in at chatgpt.com inside Float AI. If sign-in fails, update Android System WebView.\n"
               + "• Claude: sign in with your email (a code is sent to you). Google sign-in may not work inside the app.\n"
               + "• Capture Core installed: screenshots go through it, so \"Start now?\" is asked once for Float AI "
               + "and Snap Note together.\n"

@@ -22,7 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 /**
- * Gemini / Claude full screen (also what you see in Boox split view), with the same toolbar as the
+ * AI websites full screen (also what you see in Boox split view), with the same toolbar as the
  * floating window. In split view, Shot captures the other half of the screen (your book).
  * Each AI has its own page; switching keeps the other one open.
  */
@@ -98,12 +98,12 @@ public class MainActivity extends Activity {
 
     private WebView makeWeb(Site s) {
         WebView w = new WebView(this);
-        WebSetup.configure(w, this, null);
-        w.addJavascriptInterface(new Bridge(s), "FloatAIBridge");
+        WebSetup.configure(w, this, s, null);
+        WebSetup.connect(w, s, new Bridge(s));
         w.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                Uri pending = FileUtil.takePending();
+                Uri pending = Site.forUrl(v.getUrl()) == s ? FileUtil.takePending(s) : null;
                 if (pending != null) {
                     cb.onReceiveValue(new Uri[]{pending});
                     return true;
@@ -161,6 +161,7 @@ public class MainActivity extends Activity {
         i.putExtra(OverlayService.EXTRA_ACT, crop ? OverlayService.ACT_CROP : OverlayService.ACT_SHOT);
         i.putExtra(OverlayService.EXTRA_PROMPT, prompt);
         i.putExtra(OverlayService.EXTRA_TO_SCREEN, true);
+        i.putExtra(OverlayService.EXTRA_SITE, site.key);
         i.putExtra(OverlayService.EXTRA_RETURN, !split);
         if (split) {
             View d = getWindow().getDecorView();
@@ -183,11 +184,20 @@ public class MainActivity extends Activity {
     }
 
     /** Pastes an attachment and/or types + sends a prompt in the AI page shown now. */
-    void compose(String b64, String mime, String name, String text, boolean send) {
-        if (web != null) web.evaluateJavascript(WebSetup.composeJs(site, b64, mime, name, text, send), null);
+    void composeFor(Site target, String b64, String mime, String name, String text, boolean send) {
+        if (target != site) { toast("AI changed. Take the screenshot again."); return; }
+        compose(b64, mime, name, text, send);
     }
 
-    private class Bridge {
+    private void compose(String b64, String mime, String name, String text, boolean send) {
+        if (web == null || Site.forUrl(web.getUrl()) != site) {
+            toast("Open the AI and finish signing in first.");
+            return;
+        }
+        web.evaluateJavascript(WebSetup.composeJs(site, b64, mime, name, text, send), null);
+    }
+
+    private class Bridge implements WebSetup.Bridge {
         private final Site from;
         Bridge(Site from) { this.from = from; }
 
@@ -234,6 +244,7 @@ public class MainActivity extends Activity {
         if ((req == REQ_PHOTO || req == REQ_DOC) && result == RESULT_OK) {
             java.util.List<Uri> uris = FileUtil.resultUris(data);
             if (uris.isEmpty()) return;
+            Site target = site;
             new Thread(() -> {
                 java.util.List<FileUtil.Picked> ps = FileUtil.copyAll(this, uris);
                 java.util.List<String[]> files = new java.util.ArrayList<>();
@@ -248,9 +259,14 @@ public class MainActivity extends Activity {
                 }
                 final java.io.File big = firstBig;
                 runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    if (site != target || Site.forUrl(web.getUrl()) != target) {
+                        toast("Open the intended AI and select your files again.");
+                        return;
+                    }
                     if (ps.isEmpty()) { toast("Couldn't open that file."); return; }
                     if (big != null) {
-                        FileUtil.setPending(this, big);
+                        FileUtil.setPending(this, big, site);
                         toast("Too large to paste: " + android.text.TextUtils.join(", ", tooBig)
                                 + ". Use " + site.name + "'s own attach button: it's picked automatically.");
                     }

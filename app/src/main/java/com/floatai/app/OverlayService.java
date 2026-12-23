@@ -66,6 +66,8 @@ public class OverlayService extends Service {
     static final String ACTION_STOP = "stop";
     static final String EXTRA_ACT = "act";
     static final String EXTRA_URL = "url";
+    static final String EXTRA_SITE = "site";
+    static final String EXTRA_OWN_CAPTURE = "own_capture";
     static final String EXTRA_PROMPT = "prompt";
     static final String EXTRA_CODE = "code";
     static final String EXTRA_DATA = "data";
@@ -96,7 +98,7 @@ public class OverlayService extends Service {
     private TouchLayout panel;
     private WindowManager.LayoutParams panelLp;
     private LinearLayout toolbarRow;
-    /** The AI page shown now. Gemini and Claude each have their own page, created when first
+    /** The AI page shown now. Each provider has its own page, created when first
      *  needed and kept open when you switch, so an answer keeps coming in the other one. */
     private WebView web;
     private Site site;
@@ -140,6 +142,8 @@ public class OverlayService extends Service {
      * 3 s until it reports back; it runs only once per page.
      */
     private String shareJs;
+    private boolean preparingShare;
+    private boolean chatJobStarted;
     /** The AI the current share goes to (Settings → "Shared pictures go to"). */
     private Site shareSite;
     /** Sites whose page has finished loading at least once (before that, scripts wait for it). */
@@ -148,8 +152,17 @@ public class OverlayService extends Service {
         @Override public void run() {
             if (shareJs == null) return;
             WebView w = shareSite != null ? webs.get(shareSite.key) : null;
-            if (w != null) w.evaluateJavascript(shareJs, null);
-            main.postDelayed(this, 3000);
+            // Only send file bytes to the chosen origin. A navigation during sign-in can
+            // deliver a page-finished callback for an older page.
+            if (w == null || Site.forUrl(w.getUrl()) != shareSite) return;
+            if (shareSite.isChatGpt()) {
+                if (chatJobStarted) return;
+                chatJobStarted = true;
+                w.evaluateJavascript(shareJs, null);
+            } else {
+                w.evaluateJavascript(shareJs, null);
+                main.postDelayed(this, 3000);
+            }
         }
     };
     private final Runnable shareTimeout = () -> {
@@ -196,6 +209,7 @@ public class OverlayService extends Service {
         int[] exclude;
         boolean ret;
         boolean wasPanel;
+        Site target;
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -291,8 +305,15 @@ public class OverlayService extends Service {
             j.exclude = intent.getIntArrayExtra(EXTRA_EXCLUDE);
             j.ret = intent.getBooleanExtra(EXTRA_RETURN, false);
             if (!j.toScreen) ensureWindows();
+            String requested = intent.getStringExtra(EXTRA_SITE);
+            j.target = requested == null ? site : Site.get(requested);
             capture(j);
         } else if (ACT_SHARE.equals(act)) {
+            if (preparingShare || shareJs != null) {
+                toast("Still attaching the previous note. Try this one again in a moment.");
+                return START_NOT_STICKY;
+            }
+            main.removeCallbacks(hideQuick);
             ensureWindows();
             boolean quick = intent.getBooleanExtra(EXTRA_QUICK, false);
             if (quick && Prefs.sharePrompt(this) == null) {
@@ -302,7 +323,8 @@ public class OverlayService extends Service {
             quickJob = quick;
             quickShown = false;
             // Shared pictures go to the AI chosen in Settings; its page comes to the front.
-            Site target = Site.get(Prefs.shareAi(this));
+            String recipient = intent.getStringExtra(EXTRA_SITE);
+            Site target = Site.get(recipient != null ? recipient : Prefs.shareAi(this));
             switchTo(target, null);
             if (quick && !panelShown) {
                 if (ready.contains(target.key) && target.worksHidden) {
@@ -411,10 +433,12 @@ public class OverlayService extends Service {
     }
 
     /** Asks for screen-sharing permission (once per session) through the invisible LaunchActivity. */
-    private void requestCapture(Job j) {
+    private void requestCapture(Job j, boolean own) {
         Intent i = new Intent(this, LaunchActivity.class);
         i.putExtra(EXTRA_ACT, j.crop ? ACT_CROP : ACT_SHOT);
         i.putExtra(EXTRA_PROMPT, j.prompt);
+        if (j.target != null) i.putExtra(EXTRA_SITE, j.target.key);
+        i.putExtra(EXTRA_OWN_CAPTURE, own);
         i.putExtra(EXTRA_TO_SCREEN, j.toScreen);
         i.putExtra(EXTRA_EXCLUDE, j.exclude);
         i.putExtra(EXTRA_RETURN, j.ret);
@@ -425,9 +449,10 @@ public class OverlayService extends Service {
     /** Hide our own windows, wait for the e-ink screen to redraw, grab the frame. */
     private void capture(Job j) {
         if (capturing) return;
+        if (j.target == null) j.target = site != null ? site : Site.get(Prefs.ai(this));
         // Capture Core holds the one screen capture for Float AI and Snap Note: no "Start now?" each time.
         boolean core = vdisplay == null && CoreClient.installed(this);
-        if (vdisplay == null && !core) { requestCapture(j); return; }
+        if (vdisplay == null && !core) { requestCapture(j, false); return; }
         capturing = true;
         long since = SystemClock.uptimeMillis();
         boolean hid = false;
@@ -455,7 +480,7 @@ public class OverlayService extends Service {
                 capturing = false;
                 restorePanel(j);
                 if ("nocore".equals(err)) {
-                    requestCapture(j); // Capture Core can't be reached: ask for our own capture
+                    requestCapture(j, true); // Capture Core can't be reached: ask for our own capture
                     return;
                 }
                 if (j.ret) bringAppBack();
@@ -543,7 +568,7 @@ public class OverlayService extends Service {
             main.post(() -> {
                 capturing = false;
                 if (data == null) { toast("Couldn't save the screenshot."); if (j.ret) bringAppBack(); return; }
-                FileUtil.setPending(this, f);
+                FileUtil.setPending(this, f, j.target);
                 Prefs.Prompt p = promptAt(j.prompt);
                 deliver(j, data, "image/jpeg", "screenshot.jpg",
                         p != null ? p.text : null, p != null && p.autoSend);
@@ -557,11 +582,12 @@ public class OverlayService extends Service {
             if (j.ret) bringAppBack();
             main.postDelayed(() -> {
                 MainActivity a = MainActivity.current;
-                if (a != null) a.compose(b64, mime, name, text, send);
-                else { ensureWindows(); showPanel(); compose(b64, mime, name, text, send); }
+                if (a != null) a.composeFor(j.target, b64, mime, name, text, send);
+                else { ensureWindows(); switchTo(j.target, null); showPanel(); compose(b64, mime, name, text, send); }
             }, j.ret ? 700 : 0);
         } else {
             ensureWindows();
+            switchTo(j.target, null);
             showPanel();
             compose(b64, mime, name, text, send);
         }
@@ -670,6 +696,10 @@ public class OverlayService extends Service {
 
     private void compose(String b64, String mime, String name, String text, boolean send) {
         if (web == null) return;
+        if (Site.forUrl(web.getUrl()) != site) {
+            toast("Open " + site.name + " and finish signing in before attaching.");
+            return;
+        }
         startSending();
         web.evaluateJavascript(WebSetup.composeJs(site, b64, mime, name, text, send), null);
     }
@@ -859,10 +889,12 @@ public class OverlayService extends Service {
     /** Copies the chosen photos/files and attaches them. */
     private void attachUris(List<Uri> uris) {
         if (uris.isEmpty()) return;
+        Site target = site;
         toast(uris.size() == 1 ? "Attaching…" : "Attaching " + uris.size() + " files…");
         new Thread(() -> {
             List<FileUtil.Picked> ps = FileUtil.copyAll(this, uris);
             main.post(() -> {
+                if (site != target) { toast("AI changed. Select your files again."); return; }
                 if (ps.isEmpty()) toast("Couldn't open that file.");
                 else onPicked(ps, PickerActivity.KIND_PHOTO);
             });
@@ -885,6 +917,7 @@ public class OverlayService extends Service {
             return;
         }
         if (picked == null || picked.isEmpty()) return;
+        Site target = site;
         new Thread(() -> {
             List<String[]> files = new java.util.ArrayList<>();
             List<String> tooBig = new java.util.ArrayList<>();
@@ -902,10 +935,15 @@ public class OverlayService extends Service {
             }
             final File big = firstBig;
             main.post(() -> {
+                if (instance != this) return;
+                if (site != target || web == null || Site.forUrl(web.getUrl()) != target) {
+                    toast("Open the intended AI and select your files again.");
+                    return;
+                }
                 ensureWindows();
                 showPanel();
                 if (big != null) {
-                    FileUtil.setPending(this, big);
+                    FileUtil.setPending(this, big, site);
                     toast("Too large to paste: " + TextUtils.join(", ", tooBig)
                             + ". Use " + site.name + "'s own attach button: it's picked automatically.");
                 }
@@ -923,6 +961,7 @@ public class OverlayService extends Service {
      */
     private void shareFiles(List<String> paths, List<String> mimes, List<String> names, boolean quick, Site target) {
         if (paths == null || paths.isEmpty()) return;
+        preparingShare = true;
         Prefs.Prompt p = Prefs.sharePrompt(this);
         new Thread(() -> {
             List<String[]> files = new java.util.ArrayList<>();
@@ -938,21 +977,23 @@ public class OverlayService extends Service {
                 files.add(new String[]{b64, mime, name});
             }
             main.post(() -> {
-                if (files.isEmpty()) {
-                    toast("Couldn't read the pictures.");
+                preparingShare = false;
+                if (instance != this) return;
+                if (files.size() != paths.size()) {
+                    quickShown = quickJob = false;
+                    toast("Couldn't read all the pictures within the size limit. Nothing sent.");
                     if (ghost) { endGhost(); showPanel(); }
                     return;
                 }
-                if (files.size() < paths.size()) toast("Some pictures were too large and were left out.");
                 // Quick: always send (that's the point); otherwise as the prompt is set up.
-                stopShare();
                 shareSite = target;
+                chatJobStarted = false;
                 shareJs = WebSetup.shareJs(target, WebSetup.nextId(), files, p != null ? p.text : null,
                         p != null && (quick || p.autoSend));
                 // A page that's still loading gets the script when it finishes (see makeWeb).
                 if (pageDone.contains(target.key)) main.post(shareRetry);
                 // Window closed meanwhile: keep the page running invisibly until it's sent.
-                if (!panelShown) startGhost();
+                if (!panelShown && target.worksHidden) startGhost();
                 main.postDelayed(shareTimeout, 180_000);
             });
         }).start();
@@ -979,7 +1020,7 @@ public class OverlayService extends Service {
     }
 
     /** Messages from the scripts running in one AI page. */
-    private class Bridge {
+    private class Bridge implements WebSetup.Bridge {
         private final Site from;
         Bridge(Site from) { this.from = from; }
 
@@ -987,6 +1028,7 @@ public class OverlayService extends Service {
         @JavascriptInterface
         public void shareResult(String r) {
             main.post(() -> {
+                if (shareSite != from || shareJs == null) return;
                 stopShare();
                 boolean sent = "sent".equals(r);
                 if (sent) sentAt = SystemClock.uptimeMillis();
@@ -1034,7 +1076,12 @@ public class OverlayService extends Service {
     /** Short feedback after pasting/sending; shared with the full-screen app. */
     static void showResult(Context c, Site s, String r) {
         String msg = null;
+        if ("attached".equals(r) || "sent".equals(r) || "ready".equals(r)) FileUtil.clearScreenshot(s);
         if ("attached".equals(r)) msg = "Added. Type your question and send.";
+        else if ("draft".equals(r)) msg = "Finish the current draft or reply in ChatGPT, then try again.";
+        else if ("changed".equals(r)) msg = "The draft changed. Review it before sending.";
+        else if ("checksend".equals(r)) msg = "Check ChatGPT before trying again. Delivery wasn't confirmed.";
+        else if ("busy".equals(r)) msg = "ChatGPT is still handling the previous request.";
         else if ("ready".equals(r)) msg = "Added with your prompt. Press Send.";
         else if ("noeditor".equals(r)) msg = s.name + " isn't ready yet. Try again in a second.";
         else if ("nosend".equals(r)) msg = "Couldn't press Send. Tap it yourself.";
@@ -1257,21 +1304,21 @@ public class OverlayService extends Service {
     /** A page for one AI site, with the scripts that watch answers and send shared pictures. */
     private WebView makeWeb(Site s) {
         WebView w = new WebView(ui);
-        WebSetup.configure(w, this, (v, url) -> {
+        WebSetup.configure(w, this, s, (v, url) -> {
+            if (Site.forUrl(url) != s || Site.forUrl(v.getUrl()) != s) return;
             v.evaluateJavascript(WebSetup.watchJs(s), null);
-            if (panelShown && !ghost && site == s && Site.forUrl(url) == s) ready.add(s.key);
+            if (panelShown && !ghost && site == s) ready.add(s.key);
             pageDone.add(s.key);
             if (shareJs != null && shareSite == s) {
-                v.evaluateJavascript(shareJs, null);
                 main.removeCallbacks(shareRetry);
-                main.postDelayed(shareRetry, 3000);
+                main.post(shareRetry);
             }
         });
-        w.addJavascriptInterface(new Bridge(s), "FloatAIBridge");
+        WebSetup.connect(w, s, new Bridge(s));
         w.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                Uri pending = FileUtil.takePending();
+                Uri pending = Site.forUrl(v.getUrl()) == s ? FileUtil.takePending(s) : null;
                 if (pending != null) {
                     cb.onReceiveValue(new Uri[]{pending});
                     return true;
@@ -1382,10 +1429,10 @@ public class OverlayService extends Service {
         CookieManager.getInstance().flush();
         // Still sending (or Send just pressed)? The page keeps running, invisibly, until it's sent.
         // Claude's page doesn't send while hidden: it goes on when you open the window again.
-        boolean hiddenStops = false;
-        for (Site s : Site.ALL) if (sending(s) && !s.worksHidden) hiddenStops = true;
-        if (hiddenStops) {
-            toast("Claude sends only while its window is open: it goes on when you open it again.");
+        Site visibleSender = null;
+        for (Site s : Site.ALL) if (sending(s) && !s.worksHidden) visibleSender = s;
+        if (visibleSender != null) {
+            toast(visibleSender.name + " resumes sending when you reopen the window.");
         } else if (sendingAny() || justSent()) {
             startGhost();
             pagesSettled();

@@ -13,13 +13,14 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.SharedMemory;
-import android.os.SystemClock;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
  * Screenshots from Capture Core (when it's installed): one screen-capture permission shared by
@@ -54,10 +55,11 @@ final class CoreClient {
     private static final class Job {
         final Callback cb;
         long since, delay;
-        boolean askedConsent, retried;
+        boolean askedConsent, retried, decoding;
         Job(long since, long delay, Callback cb) { this.since = since; this.delay = delay; this.cb = cb; }
     }
 
+    private static final Executor decoder = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Context app;
     private static Messenger service;
@@ -89,7 +91,7 @@ final class CoreClient {
         try { app.unbindService(conn); } catch (Throwable ignored) { }
         for (Integer id : new ArrayList<>(jobs.keySet())) {
             Job j = jobs.get(id);
-            if (j == null) continue;
+            if (j == null || j.decoding) continue;
             if (j.retried) finish(id, null, "gone");
             else { j.retried = true; j.askedConsent = false; request(id); }
         }
@@ -140,6 +142,7 @@ final class CoreClient {
         Job job = jobs.get(id);
         if (job == null) return;
         withService(m -> {
+            if (jobs.get(id) != job) return;
             if (m == null) { finish(id, null, "nocore"); return; }
             Message msg = Message.obtain(null, MSG_CAPTURE, id, 0);
             Bundle b = new Bundle();
@@ -154,25 +157,34 @@ final class CoreClient {
     private static void onReply(Message m) {
         int id = m.arg1;
         Job job = jobs.get(id);
-        if (job == null) return;
         Bundle d = m.getData();
         d.setClassLoader(SharedMemory.class.getClassLoader());
+        if (m.what == MSG_RESULT && d.getBoolean("ok")) {
+            SharedMemory mem = d.getParcelable("mem");
+            if (job == null || job.decoding) {
+                if (mem != null) mem.close();
+                return;
+            }
+            if (mem == null) { finish(id, null, "failed"); return; }
+            job.decoding = true;
+            decoder.execute(() -> {
+                Bitmap bmp = toBitmap(mem, d.getInt("w"), d.getInt("h"));
+                main.post(() -> finish(id, bmp, bmp == null ? "failed" : null));
+            });
+            return;
+        }
+        if (job == null || job.decoding) return;
         if (m.what == MSG_RESULT) {
-            if (d.getBoolean("ok")) {
-                Bitmap bmp = toBitmap(d);
-                finish(id, bmp, bmp == null ? "failed" : null);
+            String err = d.getString("error");
+            if ("consent".equals(err)) {
+                if (!job.askedConsent) askConsent(id); else finish(id, null, "refused");
             } else {
-                String err = d.getString("error");
-                if ("consent".equals(err)) {
-                    if (!job.askedConsent) askConsent(id); else finish(id, null, "refused");
-                } else {
-                    finish(id, null, err != null ? err : "failed");
-                }
+                finish(id, null, err != null ? err : "failed");
             }
         } else if (m.what == MSG_READY) {
             if (d.getBoolean("ok")) {
                 // Capture just started: wait until the question has left the screen.
-                job.since = SystemClock.uptimeMillis();
+                // Keep the original cutoff. The first new frame can arrive before MSG_READY.
                 job.delay = 700;
                 request(id);
             } else {
@@ -194,6 +206,7 @@ final class CoreClient {
             return;
         }
         withService(m -> {
+            if (jobs.get(id) != job) return;
             if (m == null) { finish(id, null, "nocore"); return; }
             Message msg = Message.obtain(null, MSG_WAIT_READY, id, 0);
             msg.replyTo = incoming;
@@ -201,18 +214,18 @@ final class CoreClient {
         });
     }
 
-    @SuppressWarnings("deprecation")
-    private static Bitmap toBitmap(Bundle d) {
-        try {
-            int w = d.getInt("w"), h = d.getInt("h");
-            SharedMemory mem = d.getParcelable("mem");
-            if (mem == null || w <= 0 || h <= 0) return null;
+    /** Copy large BOOX frames off the UI thread. Always release the map and descriptor. */
+    private static Bitmap toBitmap(SharedMemory mem, int w, int h) {
+        try (mem) {
+            if (w <= 0 || h <= 0 || (long) w * h > mem.getSize() / 4) return null;
             ByteBuffer buf = mem.mapReadOnly();
-            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            bmp.copyPixelsFromBuffer(buf);
-            SharedMemory.unmap(buf);
-            mem.close();
-            return bmp;
+            try {
+                Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                bmp.copyPixelsFromBuffer(buf);
+                return bmp;
+            } finally {
+                SharedMemory.unmap(buf);
+            }
         } catch (Throwable t) {
             return null;
         }

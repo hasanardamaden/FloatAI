@@ -33,7 +33,6 @@ public final class Prefs {
             {IconDrawable.NEW, "New chat"},
             {IconDrawable.SIZE, "Change size (floating window)"},
             {IconDrawable.FULL, "Full screen (floating window)"},
-            {Site.CHATGPT, "ChatGPT at the end of the toolbar (always visible when active)"},
     };
 
     static final int ATTACH_NONE = 0, ATTACH_SHOT = 1, ATTACH_CROP = 2;
@@ -62,6 +61,23 @@ public final class Prefs {
         return get(c).getBoolean("btn_" + key, !IconDrawable.DOC.equals(key));
     }
     static void setShowButton(Context c, String key, boolean on) { get(c).edit().putBoolean("btn_" + key, on).apply(); }
+
+    private static final String K_AI_ORDER = "ai_button_order";
+
+    static List<Site> aiOrder(Context c) {
+        return AiButtons.order(get(c).getString(K_AI_ORDER, null));
+    }
+
+    static List<Site> visibleAis(Context c) {
+        java.util.Set<String> hidden = new java.util.HashSet<>();
+        // Reuse btn_chatgpt from 3.15 and the same preference pattern for all providers.
+        for (Site s : Site.ALL) if (!showButton(c, s.key)) hidden.add(s.key);
+        return AiButtons.visible(aiOrder(c), hidden);
+    }
+
+    static void moveAi(Context c, int index, int delta) {
+        get(c).edit().putString(K_AI_ORDER, AiButtons.move(aiOrder(c), index, delta)).apply();
+    }
 
     static List<Prompt> prompts(Context c) {
         List<Prompt> out = new ArrayList<>();

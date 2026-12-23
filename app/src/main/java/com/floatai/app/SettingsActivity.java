@@ -30,7 +30,7 @@ import java.util.List;
 
 public class SettingsActivity extends Activity {
 
-    private LinearLayout promptList;
+    private LinearLayout promptList, aiList;
     private List<Prefs.Prompt> prompts;
     private Button shareButton, shareAiButton;
 
@@ -53,6 +53,14 @@ public class SettingsActivity extends Activity {
         title.setPadding(dp(14), 0, 0, 0);
         bar.addView(title);
         root.addView(bar);
+
+        root.addView(label("AI buttons"));
+        root.addView(text("Check a name to show it. The first row is the leftmost button. "
+                + "Hiding a button keeps its chat open and leaves your shared-picture choice unchanged.", 15, false));
+        aiList = new LinearLayout(this);
+        aiList.setOrientation(LinearLayout.VERTICAL);
+        root.addView(aiList);
+        renderAiButtons();
 
         // --- custom prompts ---
         root.addView(label("My prompt buttons"));
@@ -150,7 +158,7 @@ public class SettingsActivity extends Activity {
                 "• Quick Settings: pull down the panel, tap the pencil/edit icon and drag the "
               + "\"Gemini\", \"Gemini shot\" and \"Gemini crop\" tiles in.\n"
               + "• Bubble: tap = show/hide, long-press = screenshot, drag = move.\n"
-              + "• Gemini and Claude are at the start. Scroll to the end for ChatGPT. Each keeps its own page.\n"
+              + "• Use AI buttons above to choose the shortcuts and their order in both views.\n"
               + "• For ChatGPT, sign in at chatgpt.com inside Float AI. If sign-in fails, update Android System WebView.\n"
               + "• Claude: sign in with your email (a code is sent to you). Google sign-in may not work inside the app.\n"
               + "• Capture Core installed: screenshots go through it, so \"Start now?\" is asked once for Float AI "
@@ -171,6 +179,43 @@ public class SettingsActivity extends Activity {
         super.onPause();
         OverlayService s = OverlayService.instance;
         if (s != null) s.reloadSettings();
+    }
+
+    private void renderAiButtons() {
+        aiList.removeAllViews();
+        List<Site> sites = Prefs.aiOrder(this);
+        for (int i = 0; i < sites.size(); i++) {
+            Site site = sites.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            CheckBox show = new CheckBox(this);
+            show.setText(site.name);
+            show.setTextSize(17);
+            show.setTextColor(Color.BLACK);
+            show.setMinHeight(dp(50));
+            show.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
+            show.setChecked(Prefs.showButton(this, site.key));
+            show.setOnCheckedChangeListener((v, checked) -> Prefs.setShowButton(this, site.key, checked));
+            row.addView(show, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(moveButton(site, i, -1, i > 0));
+            row.addView(moveButton(site, i, 1, i + 1 < sites.size()));
+            aiList.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private Button moveButton(Site site, int index, int delta, boolean enabled) {
+        String direction = delta < 0 ? "Up" : "Down";
+        Button b = button(direction);
+        b.setContentDescription("Move " + site.name + (delta < 0 ? " left" : " right"));
+        b.setMinHeight(dp(48));
+        b.setMinWidth(dp(70));
+        b.setTextColor(enabled ? Color.BLACK : Color.GRAY);
+        b.setEnabled(enabled);
+        b.setOnClickListener(v -> {
+            Prefs.moveAi(this, index, delta);
+            renderAiButtons();
+        });
+        return b;
     }
 
     // ---------------------------------------------------------------- prompt for shared pictures

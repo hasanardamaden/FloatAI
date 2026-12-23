@@ -2,7 +2,7 @@
 
 Puts the Gemini, Claude and ChatGPT websites, signed in with **your own accounts and subscriptions**, in a floating window on Android e-ink tablets (Boox).
 
-- **Gemini | Claude** stay at the start. Scroll to the far right for **ChatGPT**. It follows all the existing buttons, in floating and full-screen views. To hide its shortcut when inactive, uncheck ChatGPT under **Settings → Toolbar buttons**. Your prompt order and current AI stay as saved.
+- **ChatGPT | Gemini | Claude** now appear together on the left. In **Settings → AI buttons**, check or uncheck each shortcut. Use **Up** to move one left or **Down** to move it right. The same layout applies in floating, full-screen and split-screen views. Hidden shortcuts can be restored here. Your open pages, custom prompts and Snap Note sharing destination stay unchanged.
 - **ChatGPT** opens chatgpt.com. Sign in there using your normal account. No API key is required. For Snap Note, select **Settings → Pictures shared to Float AI → Answered by → ChatGPT**. Choose a prompt for Quick AI. The window stays visible during submission, as for Claude. The bubble uses the Stop control for status only. Read the answer in the window.
 - Web login and composer controls depend on the site and your version of Android System WebView. If a sign-in method is unavailable, update WebView and try the original login method in full screen. If a file or delivery cannot be confirmed, check the draft and chat before trying again. ChatGPT does not repeat a Send click or auto-send over an existing draft.
 - Closing the window while a question is still being sent to Gemini doesn't stop it: the page keeps running invisibly until it's sent. Claude's page only sends while it's on screen, so for Claude (Quick AI included) the window shows while the pictures and prompt go in, and closes by itself once Claude has really taken the message (checked for up to 45 s: Stop shows, the box empties, your message appears or the chat gets its address; if the press didn't take, Enter once; never pressed twice). Pictures go into Claude all in one go, through its file input like its own file picker (else one paste holding all), and only once its page is on screen.
@@ -22,7 +22,7 @@ Puts the Gemini, Claude and ChatGPT websites, signed in with **your own accounts
 ## Install
 
 1. On the tablet, download `FloatAI.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
-2. Open Float AI and sign in on the website you want. For ChatGPT, scroll to the right end of the toolbar. For Claude, tap **Claude** in the window's toolbar and sign in there with your email (a code is sent to you; Google sign-in may not work inside the app).
+2. Open Float AI and sign in on the website you want. ChatGPT starts at the left of the toolbar. For Claude, tap **Claude** in the window's toolbar and sign in there with your email (a code is sent to you; Google sign-in may not work inside the app).
 3. Tap **Open overlay permission** and turn it on.
 4. Tap **START**. When Android asks to share the screen, choose **Entire screen** (with Capture Core installed, Capture Core asks instead, once).
 5. Boox: long-press the app icon → App optimization, and stop it from being frozen.

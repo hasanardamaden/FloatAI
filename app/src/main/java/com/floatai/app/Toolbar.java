@@ -108,15 +108,14 @@ final class Toolbar {
 
     static void build(Context c, LinearLayout row, int mode, Actions a) {
         row.removeAllViews();
-        // Keep the original two providers and every existing action in place.
         String now = a.currentAi();
-        for (Site s : Site.ALL) {
-            if (s.isChatGpt()) continue;
+        List<Site> providers = Prefs.visibleAis(c);
+        for (Site s : providers) {
             View b = aiButton(c, s.name, s.key.equals(now));
             b.setOnClickListener(v -> { if (!s.key.equals(a.currentAi())) a.ai(s.key); });
             row.addView(b);
         }
-        row.addView(new View(c), new LinearLayout.LayoutParams(dp(c, 10), 1));
+        if (!providers.isEmpty()) row.addView(new View(c), new LinearLayout.LayoutParams(dp(c, 10), 1));
         if (Prefs.showButton(c, IconDrawable.SHOT)) add(c, row, IconDrawable.SHOT, null, v -> a.shot());
         if (Prefs.showButton(c, IconDrawable.CROP)) add(c, row, IconDrawable.CROP, null, v -> a.crop());
         if (Prefs.showButton(c, IconDrawable.GALLERY)) add(c, row, IconDrawable.GALLERY, null, v -> a.gallery());
@@ -136,13 +135,6 @@ final class Toolbar {
         } else {
             add(c, row, IconDrawable.FLOAT, null, v -> a.floatMode());
             add(c, row, IconDrawable.SETTINGS, null, v -> a.settings());
-        }
-        // Appending here preserves the touch positions in both modes, including custom prompts.
-        Site chat = Site.get(Site.CHATGPT);
-        if (Prefs.showButton(c, chat.key) || chat.key.equals(now)) {
-            View b = aiButton(c, chat.name, chat.key.equals(now));
-            b.setOnClickListener(v -> { if (!chat.key.equals(a.currentAi())) a.ai(chat.key); });
-            row.addView(b);
         }
     }
 }

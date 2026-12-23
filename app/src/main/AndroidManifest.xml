@@ -86,6 +86,11 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
+            android:name=".PageService"
+            android:exported="false"
+            android:isolatedProcess="true" />
+
+        <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|specialUse">

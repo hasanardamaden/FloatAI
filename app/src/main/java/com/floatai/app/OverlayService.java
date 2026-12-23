@@ -101,6 +101,7 @@ public class OverlayService extends Service {
     /** The AI page shown now. Each provider has its own page, created when first
      *  needed and kept open when you switch, so an answer keeps coming in the other one. */
     private WebView web;
+    private FolderTools folders;
     private Site site;
     private final java.util.Map<String, WebView> webs = new java.util.HashMap<>();
     private TextView popup;
@@ -1082,6 +1083,7 @@ public class OverlayService extends Service {
         }
         if ("attached".equals(r)) msg = "Added. Type your question and send.";
         else if ("draft".equals(r)) msg = "Finish the current draft or reply in ChatGPT, then try again.";
+        else if ("pagecheck".equals(r)) msg = "Check which pages attached. The folder prompt was held back.";
         else if ("changed".equals(r)) msg = "The draft changed. Review it before sending.";
         else if ("checksend".equals(r)) msg = "Check ChatGPT before trying again. Delivery wasn't confirmed.";
         else if ("busy".equals(r)) msg = "ChatGPT is still handling the previous request.";
@@ -1194,8 +1196,16 @@ public class OverlayService extends Service {
         @Override public void crop() { OverlayService.this.shot(true); }
         @Override public void gallery() { openPhotos(); }
         @Override public void doc() { openDocs(); }
+        @Override public void folders() {
+            if (site == null || !site.isChatGpt()) return;
+            if (folders == null) folders = new FolderTools(ui, true, web);
+            folders.open();
+        }
         @Override public void prompt(int index) { runPrompt(index); }
-        @Override public void newChat() { web.loadUrl(site.url); }
+        @Override public void newChat() {
+            if (folders != null) folders.reset();
+            web.loadUrl(site.url);
+        }
         @Override public void ai(String key) { switchTo(Site.get(key), null); }
         @Override public String currentAi() { return site != null ? site.key : Prefs.ai(OverlayService.this); }
         @Override public void size() { cycleSize(); }
@@ -1294,6 +1304,7 @@ public class OverlayService extends Service {
             w.loadUrl(url != null ? url : s.url);
         }
         boolean changed = s != site;
+        if (changed && folders != null) folders.reset();
         site = s;
         web = w;
         applyPageVisibility();
@@ -1417,6 +1428,7 @@ public class OverlayService extends Service {
     }
 
     private void hidePanel() {
+        if (folders != null) folders.pause();
         quickShown = false;
         if (!panelShown) return;
         hiddenAt = SystemClock.uptimeMillis();
@@ -1556,6 +1568,7 @@ public class OverlayService extends Service {
         if (chooserCb != null) { chooserCb.onReceiveValue(null); chooserCb = null; }
         if (photoGrid != null) { photoGrid.release(); photoGrid = null; }
         if (docBrowser != null) { docBrowser.release(); docBrowser = null; }
+        if (folders != null) folders.destroy();
         for (WebView w : webs.values()) w.destroy();
         webs.clear();
         web = null;

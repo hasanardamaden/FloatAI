@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     static MainActivity current;
 
     private WebView web;
+    private FolderTools folders;
     private Site site;
     private final java.util.Map<String, WebView> webs = new java.util.HashMap<>();
     private android.widget.FrameLayout pages;
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
             w.loadUrl(url != null ? url : s.url);
         }
         boolean changed = s != site;
+        if (changed && folders != null) folders.reset();
         site = s;
         web = w;
         for (WebView o : webs.values()) o.setVisibility(o == w ? View.VISIBLE : View.INVISIBLE);
@@ -129,8 +131,16 @@ public class MainActivity extends Activity {
         @Override public void doc() {
             if (!FileUtil.startFirst(MainActivity.this, FileUtil.docIntents(), REQ_DOC)) toast("No file picker found");
         }
+        @Override public void folders() {
+            if (site == null || !site.isChatGpt()) return;
+            if (folders == null) folders = new FolderTools(MainActivity.this, false, web);
+            folders.open();
+        }
         @Override public void prompt(int index) { runPrompt(index); }
-        @Override public void newChat() { web.loadUrl(site.url); }
+        @Override public void newChat() {
+            if (folders != null) folders.reset();
+            web.loadUrl(site.url);
+        }
         @Override public void ai(String key) { switchTo(Site.get(key), null); }
         @Override public String currentAi() { return site != null ? site.key : Prefs.ai(MainActivity.this); }
         @Override public void floatMode() { goFloating(); }
@@ -304,6 +314,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (folders != null) folders.pause();
         super.onPause();
         CookieManager.getInstance().flush();
     }
@@ -311,6 +322,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        if (folders != null) folders.destroy();
         for (WebView w : webs.values()) w.destroy();
         webs.clear();
         super.onDestroy();

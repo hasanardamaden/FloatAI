@@ -75,5 +75,45 @@ with sync_playwright() as p:
     page.wait_for_function("window.log.includes('result:ready')",timeout=5000)
     assert page.evaluate('window.clicks===0 && window.log.length===1')
     print("PASS manual compose callback",flush=True)
+    reply = Path("qa/reply.js").read_text()
+    def append(role, command):
+        page.evaluate("""([role, command])=>{
+            const msg = document.createElement('div')
+            msg.dataset.messageAuthorRole=role
+            msg.innerHTML='<pre><code></code></pre>'
+            msg.querySelector('code').textContent=command
+            document.body.appendChild(msg)
+        }""", [role,command])
+    command = "RENAME ace012345678\n1 Çalışma 02.pdf"
+    setup()
+    append("user",command)
+    assert page.evaluate(reply) is None
+    append("assistant",command)
+    assert page.evaluate(reply) == command
+    page.evaluate("document.querySelector('button').dataset.testid='stop-button'")
+    assert page.evaluate(reply) is None
+    page.evaluate("document.querySelector('button').dataset.testid='send-button'")
+    append("assistant","unrelated answer")
+    assert page.evaluate(reply) is None
+    append("assistant",command)
+    page.evaluate("document.body.lastChild.append(document.querySelector('pre').cloneNode(true))")
+    assert page.evaluate(reply) is None
+    setup(url="https://auth.openai.com/")
+    append("assistant",command)
+    assert page.evaluate(reply) is None
+    print("PASS single completed assistant command only, no login pages or history",flush=True)
+    def draft(path="https://chatgpt.com/", send=False):
+        options = {"slot":"compose", "cb":"result", "folderUrl":path}
+        return page.evaluate(job+'({},31,[["eA==","image/jpeg","doc-1-p1.jpg"]],"READ test",'
+                             +json.dumps(send)+','+json.dumps(options)+')')
+    setup()
+    assert not draft("https://chatgpt.com/c/other") and not draft(send=True)
+    assert not page.evaluate("files.length")
+    assert draft()
+    page.wait_for_function("log.includes('result:ready')",timeout=5000)
+    assert page.evaluate("files.length===1 && clicks===0")
+    setup(draft="My existing message")
+    assert not draft() and page.evaluate("clicks===0 && !files.length")
+    print("PASS folder preview never auto-sends or merges with another draft or chat",flush=True)
     assert not errors,errors
     browser.close()

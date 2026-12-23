@@ -30,7 +30,9 @@ import java.util.List;
 
 public class SettingsActivity extends Activity {
 
-    private LinearLayout promptList, aiList;
+    private static final int PICK_TREE = 35;
+    private LinearLayout promptList, aiList, folderList;
+    private Button addFolder;
     private List<Prefs.Prompt> prompts;
     private Button shareButton, shareAiButton;
 
@@ -61,6 +63,36 @@ public class SettingsActivity extends Activity {
         aiList.setOrientation(LinearLayout.VERTICAL);
         root.addView(aiList);
         renderAiButtons();
+
+        root.addView(label("ChatGPT folders"));
+        CheckBox folders = new CheckBox(this);
+        folders.setText("Enable folder commands");
+        folders.setTextColor(Color.BLACK);
+        folders.setTextSize(17);
+        folders.setMinHeight(dp(48));
+        folders.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
+        folders.setChecked(FolderAccess.enabled(this));
+        root.addView(folders);
+        root.addView(text("Includes subfolders. In ChatGPT, tap Folders to choose files. "
+                + "Review pages before sharing and names before renaming. Switching off ends active sessions. "
+                + "Remove a folder to release its saved permission.", 15, false));
+        folderList = new LinearLayout(this);
+        folderList.setOrientation(LinearLayout.VERTICAL);
+        root.addView(folderList);
+        addFolder = button("+ Add folder");
+        addFolder.setOnClickListener(v -> {
+            try {
+                startActivityForResult(FolderAccess.picker(), PICK_TREE);
+            } catch (android.content.ActivityNotFoundException e) {
+                toast("Android's folder picker is unavailable.");
+            }
+        });
+        root.addView(addFolder);
+        folders.setOnCheckedChangeListener((v, on) -> {
+            Prefs.get(this).edit().putBoolean(FolderAccess.ENABLED, on).apply();
+            renderFolders();
+        });
+        renderFolders();
 
         // --- custom prompts ---
         root.addView(label("My prompt buttons"));
@@ -179,6 +211,42 @@ public class SettingsActivity extends Activity {
         super.onPause();
         OverlayService s = OverlayService.instance;
         if (s != null) s.reloadSettings();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (req != PICK_TREE || result != RESULT_OK || data == null) return;
+        try {
+            FolderAccess.add(this, data);
+        } catch (IllegalArgumentException e) {
+            toast(e.getMessage());
+        } catch (SecurityException e) {
+            toast("Couldn't save access. Choose a local folder again.");
+        }
+        renderFolders();
+    }
+
+    private void renderFolders() {
+        folderList.removeAllViews();
+        addFolder.setEnabled(FolderAccess.enabled(this));
+        for (String tree : FolderAccess.roots(this)) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            String suffix = !FolderAccess.enabled(this) ? " (off)"
+                    : !FolderAccess.granted(this, Uri.parse(tree), false) ? " (add again)"
+                    : !FolderAccess.granted(this, Uri.parse(tree), true) ? " (read only)" : "";
+            row.addView(text(FolderAccess.label(tree) + suffix, 16, false),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            Button remove = button("Remove");
+            remove.setOnClickListener(v -> {
+                FolderAccess.remove(this, tree);
+                renderFolders();
+            });
+            row.addView(remove);
+            folderList.addView(row);
+        }
+        if (OverlayService.instance != null) OverlayService.instance.reloadSettings();
     }
 
     private void renderAiButtons() {

@@ -13,6 +13,24 @@ final class ChatGpt {
             }
             """;
 
+    // Native "Review reply" only. No listener, clipboard access, generic script execution or history dump.
+    static final String FOLDER_REPLY = """
+            (function() {
+                if (window !== window.top || location.origin !== 'https://chatgpt.com' ||
+                    document.visibilityState !== 'visible') return null;
+            """ + STOP + """
+                if (running()) return null;
+                const messages = document.querySelectorAll('[data-message-author-role]');
+                const last = messages[messages.length - 1];
+                if (!last || last.dataset.messageAuthorRole !== 'assistant' ||
+                    !last.getClientRects().length || last.closest('[inert],[aria-hidden="true"]')) return null;
+                const blocks = last.querySelectorAll('pre code');
+                if (blocks.length !== 1 || !blocks[0].getClientRects().length) return null;
+                const body = blocks[0].innerText.trim();
+                return body.length <= 8192 && /^(READ|RENAME|FIND) [0-9a-f]{12}\\r?\\n/.test(body) ? body : null;
+            })()
+            """;
+
     static final String WATCH = """
             (function() {
                 if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat || window.__floatStatus) return;
@@ -38,11 +56,13 @@ final class ChatGpt {
     static final String JOB = """
             function(unused, id, files, text, send, options) {
                 if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat) return false;
+                const folder = typeof options.folderUrl === 'string';
+                if (folder && (location.href !== options.folderUrl || send || window !== window.top)) return false;
                 const slot = '__floatJob_' + options.slot;
                 if (window[slot] === id) return true;
                 window[slot] = id;
                 const report = result => FloatAIChat.postMessage(options.cb + ':' + result);
-                if (window.__floatBusy) { report('busy'); return true; }
+                if (window.__floatBusy) { report('busy'); return !folder; }
                 window.__floatBusy = id;
             """ + STOP + """
                 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -100,11 +120,24 @@ final class ChatGpt {
                         document.execCommand('insertText', false, text);
                     }
                 }
+                if (folder) {
+                    const field = editor();
+                    if (!field || !visible() || document.readyState !== 'complete' || running() ||
+                        read(field) || previews(field)) {
+                        window.__floatBusy = 0;
+                        return false;
+                    }
+                }
                 async function run() {
                     let e, last;
                     const start = Date.now();
                     while (Date.now() - start < 45000) {
                         e = editor();
+                        if (folder) {
+                            if (!e || !visible() || document.readyState !== 'complete' || location.href !== options.folderUrl)
+                                return 'changed';
+                            break;
+                        }
                         if (e && e === last && visible() && document.readyState === 'complete') break;
                         last = e;
                         e = null;
@@ -113,7 +146,7 @@ final class ChatGpt {
                     if (!e) return 'noeditor';
                     const before = previews(e);
                     // Auto-send must never include an unrelated draft or interrupt a previous turn.
-                    if (send && (read(e) || before || running())) return 'draft';
+                    if ((send || folder) && (read(e) || before || running())) return 'draft';
                     const path = location.pathname;
                     const target = before + files.length;
                     if (files.length) {
@@ -123,11 +156,11 @@ final class ChatGpt {
                             e = editor();
                             if (e && previews(e) >= target) break;
                         }
-                        if (!e || previews(e) < target) return 'unknown';
+                        if (!e || previews(e) < target) return folder ? 'pagecheck' : 'unknown';
                     }
-                    if (!e.isConnected || location.pathname !== path) return 'changed';
+                    if (!e.isConnected || location.pathname !== path || (folder && (!visible() || location.href !== options.folderUrl))) return 'changed';
                     if (text) {
-                        if (send && read(e)) return 'draft';
+                        if ((send || folder) && read(e)) return 'draft';
                         type(e);
                         await delay(450);
                         if (!editor() || !read(editor()).includes(clean(text))) return 'notext';

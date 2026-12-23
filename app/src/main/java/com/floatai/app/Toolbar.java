@@ -23,6 +23,7 @@ final class Toolbar {
         void crop();
         void gallery();
         void doc();
+        void folders();
         void prompt(int index);
         void newChat();
         /** Show this AI's page. */
@@ -116,6 +117,11 @@ final class Toolbar {
             row.addView(b);
         }
         if (!providers.isEmpty()) row.addView(new View(c), new LinearLayout.LayoutParams(dp(c, 10), 1));
+        if (Site.CHATGPT.equals(now) && FolderAccess.enabled(c)) {
+            View folders = aiButton(c, "Folders", false);
+            folders.setOnClickListener(v -> a.folders());
+            row.addView(folders);
+        }
         if (Prefs.showButton(c, IconDrawable.SHOT)) add(c, row, IconDrawable.SHOT, null, v -> a.shot());
         if (Prefs.showButton(c, IconDrawable.CROP)) add(c, row, IconDrawable.CROP, null, v -> a.crop());
         if (Prefs.showButton(c, IconDrawable.GALLERY)) add(c, row, IconDrawable.GALLERY, null, v -> a.gallery());

@@ -88,13 +88,14 @@ public class MainActivity extends Activity {
             w.loadUrl(url != null ? url : s.url);
         }
         boolean changed = s != site;
-        if (changed && folders != null) folders.reset();
+        if (changed && folders != null) folders.pause();
         site = s;
         web = w;
         for (WebView o : webs.values()) o.setVisibility(o == w ? View.VISIBLE : View.INVISIBLE);
         if (changed) {
             Prefs.setAi(this, s.key);
             if (toolbarRow != null) Toolbar.build(this, toolbarRow, Toolbar.SCREEN, actions);
+            if (folders != null && s.isChatGpt()) folders.resume();
         }
     }
 
@@ -304,6 +305,21 @@ public class MainActivity extends Activity {
         current = this;
         for (WebView w : webs.values()) w.getSettings().setTextZoom(Prefs.zoom(this));
         Toolbar.build(this, toolbarRow, Toolbar.SCREEN, actions); // picks up Settings changes
+        if (folders != null) folders.relabel();
+    }
+
+    // In split view the other app can have the focus while this chat stays on screen, so folders
+    // follow onStart/onStop. Android 9 already pauses this half when you touch the other one.
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (folders != null && site != null && site.isChatGpt()) folders.resume();
+    }
+
+    @Override
+    protected void onStop() {
+        if (folders != null) folders.pause();
+        super.onStop();
     }
 
     @Override
@@ -314,7 +330,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (folders != null) folders.pause();
         super.onPause();
         CookieManager.getInstance().flush();
     }

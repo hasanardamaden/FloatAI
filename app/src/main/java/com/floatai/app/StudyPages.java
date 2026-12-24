@@ -16,8 +16,6 @@ import android.os.ParcelFileDescriptor;
 import android.util.Base64;
 
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -28,7 +26,7 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
     private final CompletableFuture<Messenger> service = new CompletableFuture<>();
     private boolean bound;
     private volatile CompletableFuture<Bundle> pending;
-    private static final int BLOCK = 3000;
+    private static final int BLOCK = 3000, MAX_TEXT = 3_000_000;
 
     record Page(String label, String text, String[] file, Bitmap thumbnail) {}
 
@@ -48,6 +46,32 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
         if (bound) app.unbindService(this);
     }
 
+    /** A document's bytes. Longer ones are cut only for text pages, otherwise refused. */
+    private static byte[] bytes(StudyTree tree, StudyTree.Doc doc, int limit, boolean cut) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream((int) Math.max(1024, Math.min(doc.size(), limit)));
+        try (java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(tree.open(doc))) {
+            byte[] buffer = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buffer)) > 0) {
+                tree.stop.throwIfCanceled();
+                if (out.size() + n > limit) {
+                    if (!cut) throw new IOException("Too large to attach. The limit is " + FileTask.size(limit) + ".");
+                    out.write(buffer, 0, limit - out.size());
+                    break;
+                }
+                out.write(buffer, 0, n);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    /** The unchanged original as an attachment, {base64, mime, name}. */
+    static String[] original(StudyTree tree, StudyTree.Doc doc, int limit) throws IOException {
+        byte[] data = bytes(tree, doc, limit, false);
+        if (data.length == 0) throw new IOException("This file is empty.");
+        return new String[]{Base64.encodeToString(data, Base64.NO_WRAP), FolderRules.mime(doc.name()), doc.name()};
+    }
+
     Page read(StudyTree tree, StudyTree.Doc doc, int id, int page) throws IOException {
         return read(tree, doc, id, page, true);
     }
@@ -56,28 +80,13 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
         if (!FolderRules.supported(doc.name())) throw new IOException("No page preview for this type.");
         String ext = FolderRules.extension(doc.name()).toLowerCase(Locale.ROOT);
         String label = "ID " + id + " • " + doc.name();
-        if (ext.equals(".txt") || ext.equals(".md") || ext.equals(".csv") || ext.equals(".log") || ext.equals(".tsv")) {
-            try (InputStreamReader in = new InputStreamReader(
-                    new ParcelFileDescriptor.AutoCloseInputStream(tree.open(doc)), StandardCharsets.UTF_8)) {
-                if (page > 1000) throw new IOException("Text block limit reached.");
-                long skip = (long)(page - 1) * BLOCK;
-                while (skip > 0) {
-                    tree.stop.throwIfCanceled();
-                    long n = in.skip(skip);
-                    if (n <= 0) throw new IOException("No such text block.");
-                    skip -= n;
-                }
-                char[] chars = new char[BLOCK];
-                int total = 0;
-                while (total < BLOCK) {
-                    int n = in.read(chars, total, BLOCK - total);
-                    if (n <= 0) break;
-                    total += n;
-                }
-                if (total == 0) throw new IOException("Empty text block.");
-                String text = new String(chars, 0, total).replace('\0', ' ');
-                return new Page(label + " • block " + page, text, null, null);
-            }
+        if (FolderRules.text(doc.name())) {
+            String all = FolderRules.decode(bytes(tree, doc, MAX_TEXT, true), Locale.getDefault().getLanguage()).replace('\0', ' ');
+            int blocks = (all.length() + BLOCK - 1) / BLOCK;
+            if (blocks == 0) throw new IOException("This text file is empty.");
+            if (page > blocks) throw new IOException("Only " + blocks + " page(s).");
+            String text = all.substring((page - 1) * BLOCK, Math.min(all.length(), page * BLOCK));
+            return new Page(label + " • page " + page + "/" + blocks, text, null, null);
         }
         Bundle result;
         try (ParcelFileDescriptor fd = tree.open(doc)) {

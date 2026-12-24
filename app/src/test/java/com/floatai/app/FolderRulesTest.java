@@ -113,4 +113,20 @@ public class FolderRulesTest {
         assertThrows(IOException.class, () -> FolderRules.reserve(names, "COURSE.pdf"));
         FolderRules.reserve(new HashSet<>(), "Course.pdf");
     }
+
+    @Test public void notesInOldEncodings() throws Exception {
+        assertEquals("Çalışma ş", FolderRules.decode("Çalışma ş".getBytes("UTF-8"), "tr"));
+        assertEquals("Çalışma ş", FolderRules.decode("Çalışma ş".getBytes("windows-1254"), "tr"));
+        assertEquals("Résumé", FolderRules.decode("Résumé".getBytes("windows-1252"), "fr"));
+        assertEquals("Ders", FolderRules.decode("\uFEFFDers".getBytes("UTF-8"), "tr"));
+        assertEquals("Ders", FolderRules.decode("\uFEFFDers".getBytes("UTF-16LE"), "tr"));
+        assertEquals("", FolderRules.decode(new byte[0], "tr"));
+        byte[] cut = java.util.Arrays.copyOf("Notş".getBytes("UTF-8"), 4); // ends inside a character
+        assertEquals("Not", FolderRules.decode(cut, "tr"));
+    }
+
+    @Test public void onlyDocumentsAreAttached() {
+        for (String n : List.of("a.pdf", "a.DOCX", "a.pptx", "a.xlsx", "a.txt", "a.py", "a.png")) assertTrue(n, FolderRules.attachable(n));
+        for (String n : List.of("a.apk", "a.exe", "a.zip", "noextension", ".pdf")) assertFalse(n, FolderRules.attachable(n));
+    }
 }

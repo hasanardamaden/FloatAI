@@ -117,248 +117,212 @@ with sync_playwright() as p:
     print("PASS folder preview never auto-sends or merges with another draft or chat",flush=True)
     task = Path("qa/task.js").read_text()
     key = '0123456789ab'
-    def auto(jobid=471, token=key, path='https://chatgpt.com/', files=None):
-        payload = 'FloatAI '+token+'\nA question about mathematics α, ӓ and Turkish Çalışma'
-        opts = dict(slot='files',cb='result',taskKey=token,folderUrl=path)
+    path = 'https://chatgpt.com/'
+
+    def marker(n=1): return 'FloatAI %s %d' % (key, n)
+
+    def auto(jobid=471, n=1, where='/', files=None):
+        payload = marker(n) + '\nA question about mathematics α, ӓ and Turkish Çalışma\nSecond line'
+        opts = dict(slot='files', cb='result', key=key, marker=marker(n), path=where)
         return page.evaluate(job+'({},'+str(jobid)+','+json.dumps(files or [])+','+json.dumps(payload)
-                            +',true,'+json.dumps(opts)+')')
-    def poll(token=key):
-        return page.evaluate(task+'('+json.dumps(token)+')')
-    def answer(token,reply):
-        page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
-        assert poll(token)=='wait'
-        append("user","FloatAI "+token+"\nTask")
-        append("assistant",reply)
-        page.evaluate("""()=>{
-            document.querySelector('#prompt-textarea').innerText='';
-            document.querySelector('button').dataset.testid='send-button';
-        }""")
-    setup()
-    assert auto() and auto()
-    listing = "FILES "+key+"\nLIST ALL 0 notes"
-    answer(key,listing)
-    assert poll()==listing and page.evaluate('clicks')==1
-    path='https://chatgpt.com/c/new'
-    page.evaluate("history.pushState({}, '', '/c/new')")
-    assert poll()==listing
-    token2='100000aa0000'
-    assert auto(472,token2,path)
-    request="FILES "+token2+"\nREAD F3 1\nREAD F3 2"
-    answer(token2,request)
-    assert poll(token2)==request and poll(key)=='changed'
-    token3='1111aaaabbbb'
-    assert auto(473,token3,path,[['eA==','image/jpeg','doc-3-p1.jpg'],['eA==','image/jpeg','doc-3-p2.jpg']])
-    plan="FILES "+token3+"\nCREATE N1 D1 Uni\nCOPY F3 N1 Notes.pdf"
-    answer(token3,plan)
-    assert poll(token3)==plan
-    assert page.evaluate('clicks===3 && files.length===2 && !log.some(x=>x.startsWith("result:"))')
-    print("PASS foreground automatic LIST, READ, two attachments and one plan without repeated sends",flush=True)
-    setup()
-    assert auto()
-    answer(key,"The answer is in the notes.")
-    assert poll()=='done'
-    append('user','Other question')
-    append('assistant',listing)
-    assert poll()=='wait'
-    setup()
-    assert auto()
-    answer(key,"FILES abcdef123456\nREAD F3 1")
-    assert poll()=='invalid'
-    print('PASS ignores stale or unrelated turns, stops on ordinary answer',flush=True)
+                             +',true,'+json.dumps(opts)+')')
+
+    def poll(n=1, paired=False, where='/', handled=''):
+        return page.evaluate(task+'('+','.join(json.dumps(x) for x in (key, marker(n), paired, where, handled))+')')
+
+    def settled(**kw):
+        """Answers count once the text has been still for a moment."""
+        poll(**kw)
+        page.wait_for_timeout(1250)
+        return poll(**kw)
+
+    # The page until September 2026, and the one after it.
+    def say(gen, role, text='', code=None, final=True):
+        page.evaluate("""([gen, role, text, code, final])=>{
+            window.seq = (window.seq || 0) + 1;
+            const m = document.createElement('div');
+            const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = text;
+            let body = m;
+            if (gen === 'old') { m.dataset.messageAuthorRole = role; m.dataset.messageId = 'm' + seq; }
+            else {
+                m.innerHTML = '<div><h4 class="sr-only">' + (role === 'user' ? 'You said:' : 'ChatGPT said:') + '</h4><div></div></div>';
+                m.firstChild.setAttribute('data-content-search-unit-key', 't' + seq + ':0:' + role);
+                body = m.querySelector('div > div');
+                body.setAttribute(role === 'user' ? 'data-user-message-bubble' : 'data-chatgpt-selection-message-id', 'm' + seq);
+                if (role === 'assistant') { m.setAttribute('data-chatgpt-assistant-response', ''); if (final) m.setAttribute('data-final-response', ''); }
+            }
+            if (text) body.append(p);
+            if (code !== null) {
+                const b = document.createElement('div');
+                if (gen === 'old') b.innerHTML = '<pre><button>Copy code</button><code style="white-space:pre"></code></pre>', b.querySelector('code').textContent = code;
+                else {
+                    b.setAttribute('data-code-block', '');
+                    b.innerHTML = '<span>text</span><button aria-label="Copy">Copy</button><div class="cm-editor"><div class="cm-content" role="textbox" contenteditable="true"></div></div>';
+                    for (const line of code.split('\\n')) { const l = document.createElement('div'); l.className = 'cm-line'; l.textContent = line; b.querySelector('.cm-content').append(l); }
+                }
+                body.append(b);
+            }
+            document.body.append(m);
+        }""", [gen, role, text, code, final])
+
+    def idle():
+        page.evaluate("""()=>{ const e = document.querySelector('#prompt-textarea'); if (e) e.innerText = '';
+            const b = document.querySelector('form button'); b.dataset.testid = 'send-button'; }""")
+
+    def sent(n=1): page.wait_for_function("window.__floatTask && window.__floatTask.state==='sent'", timeout=5000)
+
+    listing = 'FILES ' + key + '\nLIST ALL'
+    for gen in ('old', 'new'):
+        setup()
+        assert auto() is True and auto() is True
+        assert poll()['s'] in ('sending', 'wait')
+        sent()
+        say(gen, 'user', marker()+'\nConnect')
+        idle()
+        assert poll()['s'] == 'wait'
+        say(gen, 'assistant', 'Tablet connected.')
+        assert poll()['s'] == 'wait' and settled()['s'] == 'done' and page.evaluate('clicks') == 1
+        page.evaluate("history.replaceState({}, '', '/c/WEB:1')")
+        assert settled()['path'] == '/c/WEB:1'
+        say(gen, 'user', 'What is in forprompt?')
+        say(gen, 'assistant', 'I will look.', listing)
+        got = settled(paired=True, where='/c/WEB:1')
+        assert (got['s'], got['key'], got['text']) == ('request', key, 'LIST ALL'), got
+        assert settled(paired=True, where='/c/WEB:1', handled=got['id'])['s'] == 'done'
+        assert auto(472, 2, '/c/WEB:1', [['eA==','image/jpeg','doc-3-p1.jpg'],['eA==','application/pdf','Notes.pdf']]) is True
+        sent()
+        assert page.evaluate('clicks===2 && files.length===2')
+        say(gen, 'user', marker(2)+'\nResult')
+        idle()
+        plan = 'FILES '+key+'\nCREATE N1 D1 Uni\nCOPY F3 N1 Notes.pdf'
+        say(gen, 'assistant', '', plan)
+        assert settled(n=2, paired=True, where='/c/WEB:1')['text'] == 'CREATE N1 D1 Uni\nCOPY F3 N1 Notes.pdf'
+        say(gen, 'user', 'Thanks')
+        say(gen, 'assistant', 'You can LIST or READ files.')
+        assert settled(n=2, paired=True, where='/c/WEB:1')['s'] == 'done'
+        print('PASS', gen, 'page: connect, request, two attachments, plan, ordinary answer, one click per message', flush=True)
+
+        for reply, code, want in [
+                ('list', None, 'list'), ('READ F2', None, 'READ F2'), ('FILES '+key+'\nREAD F1 2-3\nThat is all.', None, 'READ F1 2-3'),
+                ('Example', 'READ F1 1', 'READ F1 1'), ('', 'MOVE F1 D1', 'MOVE F1 D1'),
+                ('For example', 'MOVE F1 D1', None), ('', 'rm -rf /', None), ('List of files is above.', None, None),
+                ('Copy the text and read it.', None, None)]:
+            say(gen, 'user', 'next')
+            say(gen, 'assistant', reply, code)
+            got = settled(n=2, paired=True, where='/c/WEB:1')
+            assert got.get('text') == want, (gen, reply, code, got)
+        say(gen, 'user', 'next')
+        say(gen, 'assistant', '', 'FILES abcdef123456\nREAD F1')
+        assert settled(n=2, paired=True, where='/c/WEB:1')['key'] == 'abcdef123456' # the app answers with the right key
+        print('PASS', gen, 'page: loose wording is understood, explanations and sentences are not run', flush=True)
+
+        # Pre-connection history, another chat, login and shared pages, Stop, and a page reload.
+        setup(url='https://chatgpt.com/c/abc')
+        say(gen, 'user', 'Old prompt')
+        say(gen, 'assistant', '', 'LIST ALL')
+        assert poll(where='/c/abc')['s'] == 'loading'
+        say(gen, 'user', 'FloatAI '+key+' 11\nOther message')
+        assert poll(where='/c/abc')['s'] == 'loading'
+        say(gen, 'user', marker()+'\nConnect')
+        assert poll(where='/c/abc')['s'] == 'wait'
+        say(gen, 'assistant', 'Tablet connected')
+        assert settled(where='/c/abc')['s'] == 'done'
+        page.evaluate("history.pushState({}, '', '/c/other'); document.querySelectorAll('body > div').forEach(n => n.remove())")
+        say(gen, 'user', 'hi')
+        say(gen, 'assistant', '', 'LIST ALL')
+        assert settled(paired=True, where='/c/abc')['s'] == 'away'
+        assert auto(480, 2, '/c/abc') == 'away' and page.evaluate('clicks') == 0
+        page.evaluate("history.pushState({}, '', '/share/abc')")
+        assert poll(paired=True, where='/share/abc')['s'] == 'away'
+        page.evaluate("history.pushState({}, '', '/c/abc'); window.__floatTask=null")
+        assert poll(paired=True, where='/c/abc')['s'] == 'changed'
+        print('PASS', gen, 'page: only the connected chat is served, nothing after Stop', flush=True)
+
     setup()
     assert auto()
     page.evaluate('window.__floatTask=null')
-    page.wait_for_function('!window.__floatBusy',timeout=5000)
-    assert page.evaluate('clicks===0') and poll()=='changed'
+    page.wait_for_function('!window.__floatBusy', timeout=5000)
+    assert page.evaluate('clicks===0')
     setup(draft='Preserve my draft')
     assert auto() == 'draft'
     assert page.evaluate("document.querySelector('#prompt-textarea').innerText==='Preserve my draft'")
     setup()
     assert auto()
+    page.wait_for_function("document.querySelector('#prompt-textarea').innerText.startsWith('FloatAI')")
     page.evaluate("document.querySelector('#prompt-textarea').innerText='Changed by user'")
-    page.wait_for_function('!window.__floatBusy',timeout=5000)
-    assert page.evaluate('clicks===0')
-    setup()
-    assert auto()
-    page.evaluate("history.pushState({}, '', '/c/another')")
-    page.wait_for_function('!window.__floatBusy',timeout=5000)
-    assert page.evaluate('clicks===0')
+    page.wait_for_function('!window.__floatBusy', timeout=5000)
+    assert page.evaluate('clicks===0') and poll()['s'] == 'draft'
     setup(url='https://auth.openai.com/')
-    assert not auto() and poll()=='changed'
-    print('PASS auto cancel, login page, draft, concurrent typing and navigation guards',flush=True)
-    setup()
-    page.evaluate("""()=>{
-        delete window.FloatAIChat;
-        const editor=document.querySelector('#prompt-textarea');
-        editor.removeAttribute('id'); editor.className='ProseMirror';
-        const hidden=document.createElement('button');
-        hidden.dataset.testid='stop-button';hidden.hidden=true;
-        document.body.appendChild(hidden);
-    }""")
-    assert auto() is True
-    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
-    page.evaluate("document.querySelector('button').dataset.testid='send-button'")
-    def connected(pairing=True):
-        return page.evaluate(task+'('+json.dumps(key)+',true,'+json.dumps(pairing)+')')
-    append('user','Old prompt')
-    append('assistant',listing)
-    assert connected()=='wait'
-    append('user','FloatAI '+key+'\nConnect')
-    append('assistant',listing)
-    assert connected()=='done'
-    append('user','What is in forprompt?')
-    append('assistant',listing)
-    assert connected()==listing and poll()=='wait'
-    append('user','Another question')
-    append('assistant','FILES aabbccddeeff\nREAD F1 1')
-    assert connected()=='invalid'
-    print('PASS linked chat, alternate editor without bridge, hidden stop button, stale key and pre-connection history',flush=True)
-    setup()
-    page.evaluate("document.querySelector('#prompt-textarea').remove()")
-    assert auto()=='noeditor'
-    page.evaluate("window.__floatTask={key:'0123456789ab',state:'sent'}")
-    append('user','FloatAI '+key+'\nManual pairing')
-    append('assistant','Tablet connected')
-    assert connected()=='done'
-    append('user','List my files')
-    append('assistant',listing)
-    assert connected()==listing
-    print('PASS manual connection and chat command',flush=True)
-    setup()
-    page.evaluate("""()=>{
-        const e=document.querySelector('#prompt-textarea');
-        e.setAttribute('inputmode','text');
-        e.onfocus=()=>window.modeAtFocus=e.inputMode;
-        e.oninput=()=>{
-            const newEditor=e.cloneNode(true);
-            e.remove();
-            window.dispatchEvent(new Event('resize'));
-            setTimeout(()=>document.querySelector('form').prepend(newEditor),620);
-        };
-    }""")
-    assert auto()
-    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
-    assert page.evaluate("modeAtFocus==='none' && document.querySelector('#prompt-textarea').inputMode==='text' && clicks===1")
-    print('PASS editor replacement on resize, keyboard mode restored, single send',flush=True)
+    assert not auto() and poll()['s'] == 'away'
+    print('PASS auto cancel, login page, draft and concurrent typing guards', flush=True)
+
+    # The page ignores the click: one form submit, then the message stays for the next attempt.
     setup(action='none')
+    page.evaluate("window.submits=0; document.querySelector('form').addEventListener('submit', e=>{e.preventDefault(); window.submits++;})")
     assert auto()
-    page.wait_for_function("window.__floatTask.state==='manual'",timeout=5500)
-    assert connected()=='manual'
-    append('user','FloatAI abcdef123456')
-    append('assistant','Tablet connected')
-    assert connected()=='manual'
-    append('user','FloatAI '+key+'\nConnect')
-    append('assistant','Tablet connected')
-    assert connected()=='done'
-    append('user','List my files')
-    append('assistant',listing)
-    assert connected()==listing and page.evaluate('clicks')==1
-    print('PASS delayed message confirmation, wrong key rejected, no retry',flush=True)
+    page.wait_for_function("window.__floatTask.state!=='wait'", timeout=6000)
+    assert poll()['s'] == 'mine' and page.evaluate('clicks===1 && submits===1')
+    say('new', 'user', marker()+'\nConnect')
+    page.evaluate("document.querySelector('#prompt-textarea').innerText=''")
+    say('new', 'assistant', 'Tablet connected')
+    assert settled()['s'] == 'done'
+    print('PASS ignored click, one form submit, late confirmation', flush=True)
+
+    # A manual send can clear the box long before the message appears. Never send twice.
     setup()
-    page.evaluate("""()=>{
-        const editor=document.querySelector('#prompt-textarea');
-        editor.oninput=e=>{
-            editor.oninput=null;
-            setTimeout(()=>{
-            const u=document.createElement('div');
-            u.dataset.messageAuthorRole='user';
-            u.style.whiteSpace='pre-wrap';
-            u.innerText=e.target.innerText;
-            document.body.appendChild(u);
-            editor.innerText='';
-            }, 1);
-        };
-    }""")
-    assert auto()
-    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
-    append('assistant','Tablet connected')
-    assert connected()=='done' and page.evaluate('clicks')==0
-    print('PASS manual send racing automatic confirmation',flush=True)
-    setup()
-    page.evaluate("""()=>{
-        const button=document.querySelector('button');
-        button.removeAttribute('data-testid');
-        button.setAttribute('aria-label','Send message');
-        window.outside=0;
-        const other=button.cloneNode(true);
-        other.onclick=()=>window.outside++;
-        document.body.prepend(other);
-    }""")
-    assert auto()
-    page.wait_for_function("window.__floatTask.state!=='wait'", timeout=5500)
-    assert page.evaluate("clicks===1 && outside===0 && window.__floatTask.state==='sent'")
-    print('PASS composer Send message control, unrelated button ignored',flush=True)
-    setup()
-    page.evaluate("""()=>{
-        const b=document.querySelector('button');
-        b.id='composer-submit-button';
-        b.dataset.testid='voice-mode-button';
-        b.setAttribute('aria-label','Start voice mode');
-    }""")
+    page.evaluate("""()=>{ const b = document.querySelector('form button'); b.dataset.testid = 'voice-mode-button'; b.setAttribute('aria-label', 'Start voice mode'); }""")
     assert auto()
     page.wait_for_function("document.querySelector('#prompt-textarea').innerText.startsWith('FloatAI')")
-    page.wait_for_timeout(90)
-    # Manual send clears the draft before ChatGPT renders the matching user message.
+    page.wait_for_timeout(60)
     page.evaluate("document.querySelector('#prompt-textarea').innerText=''")
-    page.wait_for_function("!window.__floatBusy",timeout=4500)
-    assert connected()=='manual',connected()
-    append('user','FloatAI '+key+'\nConnect')
-    append('assistant','Tablet connected')
-    assert connected()=='done'
-    append('user','What is in forprompt?')
-    append('assistant',listing)
-    assert connected()==listing and page.evaluate("clicks===0")
-    print('PASS late user bubble after manual Send, no duplicate clicks or voice activation',flush=True)
-    def recovering():
-        return page.evaluate(task+'('+json.dumps(key)+',true,true,true)')
-    setup(url="https://chatgpt.com/?model=x")
-    assert auto(path='https://chatgpt.com/')
-    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
-    page.evaluate("history.replaceState({},'', '/c/abc?model=x')")
-    assert recovering()=='wait'
-    page.evaluate("history.replaceState({},'', '/c/abc/#latest')")
-    assert recovering()=='wait' and page.evaluate("clicks===1")
-    setup(url="https://chatgpt.com/c/abc")
-    assert recovering()=='loading'
-    append('user','FloatAI abcdef123456')
-    append('assistant','Tablet connected')
-    assert recovering()=='loading'
-    append('user','FloatAI '+key+'\nConnect')
-    assert recovering()=='wait'
-    append('assistant','Tablet connected')
-    assert recovering()=='done'
-    append('user','List files')
-    append('assistant',listing)
-    assert recovering()==listing and page.evaluate('clicks')==0
-    page.evaluate('window.__floatTask=null')
-    assert recovering()=='changed'
-    setup(url="https://chatgpt.com/share/abc")
-    append('user','FloatAI '+key+'\nConnect')
-    assert recovering()=='changed'
-    print('PASS new chat address changes, reload before reply, keyed recovery, no resend or revival after Stop',flush=True)
+    page.wait_for_function('!window.__floatBusy', timeout=5000)
+    assert poll()['s'] == 'manual' and page.evaluate('clicks===0')
+    say('new', 'user', marker()+'\nConnect')
+    say('new', 'assistant', 'Tablet connected')
+    assert settled()['s'] == 'done'
+    print('PASS late message after manual Send, voice button never pressed', flush=True)
+
+    # Newer composer: no ids, a hidden copy, a hidden Stop, four file inputs, code viewers that are text boxes.
+    def composer():
+        page.goto('https://chatgpt.com/')
+        page.set_content("""<main></main>
+          <div hidden><form data-chatgpt-composer><div class="ProseMirror" contenteditable="true" role="textbox">hidden copy</div></form><button aria-label="Stop">s</button></div>
+          <form data-chatgpt-composer id="real"><div data-composer-attachments></div>
+            <div class="ProseMirror" contenteditable="true" role="textbox" data-composer-markdown></div>
+            <input type="file" accept="image/*" capture="environment"><input type="file" accept="image/*,video/*" multiple>
+            <input type="file" accept="image/*" multiple><input type="file" multiple id="any">
+            <button type="button" aria-label="Start dictation">d</button><button type="button" aria-label="Send">^</button></form>""")
+        page.evaluate("""()=>{
+          window.clicks=0; window.got=[];
+          const timer=window.setTimeout.bind(window); window.setTimeout=(f,t)=>timer(f,Math.max(t/25,1));
+          const form=document.querySelector('#real'), box=form.querySelector('[data-composer-attachments]');
+          for (const i of form.querySelectorAll('input')) i.onchange=()=>{ for (const f of i.files) { got.push([i.id, f.name]);
+              const c=document.createElement('div'); c.innerHTML='<img src="blob:x"><button type="button"></button>'; c.querySelector('button').setAttribute('aria-label','Remove '+f.name);
+              c.querySelector('button').onclick=()=>c.remove(); if (!window.reject) box.append(c); } };
+          form.querySelector('[aria-label=Send]').onclick=e=>{ window.clicks++; e.target.setAttribute('aria-label','Stop'); };
+        }""")
+    composer()
+    say('new', 'assistant', '', 'x = 1')
+    assert auto(490, 1, '/', [['eA==','image/jpeg','p1.jpg'],['eA==','application/pdf','Notes.pdf']]) is True
+    page.wait_for_function("window.__floatTask.state==='sent'", timeout=5000)
+    assert page.evaluate("got")==[['any','p1.jpg'],['any','Notes.pdf']] and page.evaluate('clicks')==1
+    assert page.evaluate("document.querySelector('#real .ProseMirror').innerText").startswith(marker())
+    composer()
+    page.evaluate('window.reject=true')
+    assert auto(491, 1, '/', [['eA==','application/pdf','Notes.pdf']]) is True
+    page.wait_for_function("window.__floatTask.state!=='wait'", timeout=5000)
+    assert poll()['s'] == 'pagecheck' and page.evaluate('clicks')==0
+    print('PASS newer composer: right box, right file input, refused upload is not sent', flush=True)
+
+    # No known message markers at all: only the visible session key can be used.
     setup()
-    assert auto()
-    answer(key,'Tablet connected')
-    page.evaluate("history.pushState({}, '', '/work/threads/abc:123?mode=work')")
-    assert recovering()=='done'
-    append('user','Show my tablet files')
-    append('assistant','list')
-    assert recovering()=='FILES '+key+'\nLIST ALL 0'
-    for cmd, normalized in [('list d2 books','LIST D2 0 books'),('read f2','READ F2 1'),
-            ('READ F3 4','READ F3 4'), ('RENAME F1 Study.pdf','RENAME F1 Study.pdf'),
-            ('CREATE N1 D1 Notes','CREATE N1 D1 Notes'), ('MOVE F1 D1','MOVE F1 D1'),
-            ('COPY F1 D1','COPY F1 D1')]:
-        append('assistant',cmd)
-        assert recovering()=='FILES '+key+chr(10)+normalized
-    append('assistant','READ F1 1')
-    page.evaluate("document.body.lastChild.insertAdjacentHTML('afterbegin','<button>Copy code</button>')")
-    assert recovering()=='FILES '+key+chr(10)+'READ F1 1'
-    page.evaluate("document.body.lastChild.prepend('Example only')")
-    assert recovering()=='done'
-    append('assistant','Run arbitrary shell commands')
-    assert recovering()=='done'
-    page.evaluate("history.pushState({}, '', '/workspace/share/secret')")
-    assert recovering()=='changed'
-    print('PASS private work route, all six short commands, quoted example and shared page ignored',flush=True)
+    page.evaluate("""m=>{ const n=document.createElement('main'); n.innerText=m+'\\nConnect\\nTablet connected'; document.body.append(n); }""", marker())
+    assert poll()['s'] == 'wait'
+    page.evaluate("""k=>{ document.querySelector('main').innerText+='\\nlist\\nFILES '+k+'\\nLIST ALL\\nDone'; }""", key)
+    poll()
+    page.wait_for_timeout(6200)
+    got = poll()
+    assert (got['s'], got['text']) == ('request', 'LIST ALL'), got
+    print('PASS unknown page markup: request found by its session key', flush=True)
     assert not errors,errors
     browser.close()

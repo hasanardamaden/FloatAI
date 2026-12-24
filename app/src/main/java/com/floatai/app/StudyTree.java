@@ -158,13 +158,13 @@ final class StudyTree {
                 if (d != null && d.id.equals(id) && !d.directory()) return d;
             }
         }
-        throw new IOException("File unavailable. Refresh the folder.");
+        throw new IOException("This file is no longer there.");
     }
 
     void unchanged(Doc d) throws IOException {
         if (!FolderRules.child(root, d.parent(), d.id, d.name)
                 || !d.equals(current(d.id, d.parent()))) {
-            throw new IOException("File changed. Refresh the folder.");
+            throw new IOException(d.name + " changed since the last scan. Try again.");
         }
     }
 

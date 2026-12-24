@@ -19,41 +19,54 @@ Puts the Gemini, Claude and ChatGPT websites, signed in with **your own accounts
 - Pick the model in the site's own model menu.
 - E-ink tweaks: animations and transitions are turned off, the page stays in light mode, and the window is black and white.
 
-## ChatGPT folders (3.22)
+## ChatGPT folders (3.23)
 
-### Connect this chat
+ChatGPT can work with folders on the tablet that you pick: list and search them, read pages, get whole files, and propose new folders, moves, copies and renames. You approve every change on the tablet first.
 
-Enable **Settings → ChatGPT folders**, add a local folder, then open ChatGPT in Float AI. Tap **Folders → Connect this chat**, check only the folders you want, choose whether to share requested pages, then tap **Connect**. The first message shares instructions and the selected folder names. Wait for **Stop · Connected**. Type your requests directly into the normal ChatGPT message box, including follow-up questions. For example, “List the files in forprompt, read the first page of two scans and suggest descriptive filenames.”
+### Connect a chat
 
-Float AI watches this open conversation for a limited set of file requests carrying the current connection key. Names, relative paths and permitted pages can be sent automatically. Review any changes in the tablet dialog. Stop, switching chats, hiding the window, five minutes, or an edit proposal ends the connection. The same page and turn limits below apply. There is no remote access when the chat is closed.
+1. In **Settings → ChatGPT folders**, enable folder commands and tap **Add folder**. A folder includes its subfolders.
+2. Open ChatGPT in Float AI with an empty message box. Tap **Folders → Connect this chat**, check the folders, and tap **Connect**. Float AI posts the instructions and folder names in the chat. **Connect and ask** does the same, starting with your question.
+3. Wait for **Stop · Connected**, then ask in the normal message box. For example "List my notes from this week", "Read the first page of the scans and suggest better names" or "Get the Word file about circuits and summarize it".
 
-The connection accepts standalone LIST, READ, MOVE, COPY, RENAME and CREATE replies in the active chat. The app can supply the header and defaults to the first page for READ. Only connect chats where you intend to share documents.
+ChatGPT answers with a small code block, Float AI runs it and posts the result as the next message in your name:
 
-If the toolbar says **Stop · Waiting**, leave this conversation open while Float AI checks for the matching message after a page reload. It waits up to 30 seconds without sending again.
+| Command | What it does |
+| --- | --- |
+| `LIST ALL`, `LIST D1`, `LIST ALL circuits` | Folders and files with size and date, or a search in names |
+| `MORE`, `RECENT` | The rest of the last list, the newest files |
+| `READ F1`, `READ F1 2-5` | Pages as pictures, or text. Up to 6 pages at once, 60 per connection |
+| `GET F1 F2` | The original files as attachments. Up to 4 at once, 10 MB each. Word, Excel, PowerPoint, PDF, text and pictures |
+| `CREATE N1 D1 Name`, `MOVE F1 D2`, `COPY F1 D2`, `RENAME F1 Name.pdf` | Proposed changes. Up to 30 at once. There is no delete and nothing is overwritten |
 
-If the toolbar says **Stop · Check chat**, check whether the FloatAI message is already in the conversation. If it is still in the editor, review it and tap Send once. Float AI waits for the matching message without resending it.
+If ChatGPT gets a command wrong, Float AI tells it why and it can try again. The connection stays open after changes, and new or moved files show up without reconnecting.
 
-If **Connect manually** appears, save any draft first. **Copy message** places the outgoing text on the system clipboard. Paste it and send it in the same chat. This fallback supports text only. Image and PDF delivery still require a compatible ChatGPT editor. The assistant may reply in ordinary prose if it does not recognize the command format.
+### What the toolbar button says
 
-### Automatic task
+- **Stop · Connected**: ask in the chat. Tap the button to disconnect.
+- **Stop · Paused**: the window was closed, or another AI or another chat is open. Nothing is read or sent. It goes on when you return to the connected chat.
+- **Stop · Clear draft**: a result is ready, but there is text in the message box. Send or clear it.
+- **Stop · Review**: a dialog shows the proposed changes. Uncheck what you don't want. Closing it changes nothing and keeps the connection.
+- **Stop · Tap Send** or **Check chat**: ChatGPT didn't react to Send. If the message is still in the box, tap Send once.
 
-1. In **Settings · 3.22 → ChatGPT folders**, enable folder commands and add local folders. A saved folder includes its subfolders.
-2. Open a normal ChatGPT conversation with an empty message box in Float AI. Tap **Folders → Automatic task**, type a question or instruction, and check the folders this task can use.
-3. **Start and send** shares the question, folder names and matching relative paths with chatgpt.com. The page option starts checked. Uncheck it for names only. When checked, ChatGPT can also request pages from listed files without another confirmation. Choose only folders whose content you’re comfortable sharing.
-4. Stay in the same window. Float AI sends requested results automatically. Tap **Stop** on the toolbar to stop further requests. A chat change, hidden window, interrupted send or timeout can also end the task. Check the draft and chat before retrying. Anything already sent or attached may remain on the website.
-5. Answers appear in the chat. If ChatGPT proposes file changes, review the full paths in the Android dialog, uncheck unwanted actions and tap **Apply checked changes**. Keep the parent folders needed by the checked actions. The results dialog reports what Android completed.
+If the message box can't be found, Float AI offers the message for you to copy, paste and send.
 
-Try “Find my differential equations notes, read the first page of each, and move the relevant ones into a new Exam review folder under Mathematics. Rename the scans using their titles.” For a question, try “Find the circuits handout and explain the example on page 4.”
+The connection ends with Stop, New chat, a change of the saved folders, or after 30 minutes without a file request.
 
-- **Discovery** scans metadata once per task across up to eight checked roots. Local keyword matching ignores case and accents. Folders, names and page requests use temporary IDs. The app returns up to 12 initial matches and 24 results per search page, with a 120-row task budget. Search covers filenames and subfolders. There is no full-text or handwriting index.
-- **Reading** is limited to four pages per turn and eight pages per task. Requests can include specific PDF pages, JPEG/PNG/WebP images and blocks from UTF-8 TXT, MD, CSV, TSV or LOG files. Other visible files with supported names can be listed, moved or copied without reading their contents into the chat.
-- **Changes** support creating folders including nested folders, copying, moving, and renaming, including a new name in a move or copy. Up to 30 changes can be reviewed together. The app checks permissions, metadata, extensions, parent folders and collisions before starting. It streams copies through a temporary file and verifies the byte count. Moves require support from Android and the same storage volume. To transfer to an SD card, ask for a copy. There is no delete or overwrite command.
-- **Undo moves and renames** is available for the most recent such batch until the session ends. It leaves new copies and folders intact. A batch can partially complete if storage changes or you stop it. Check the results and affected files before repeating a request.
-- **Boundaries** apply to a single foreground task with a five-minute and seven-message limit. Only the latest reply paired with the current request key can ask for more data. Regular chats, sign-in screens, shared links and other AI tabs do not start file tasks. The site may change its markup, or ChatGPT may respond in prose instead of using a command. Use the manual controls if that happens.
+### What is shared
+
+- Everything ChatGPT requests goes to chatgpt.com as messages from your account: the instructions, folder names, names and paths below the checked folders, and, if **Send requested pages and files automatically** is checked, pages and files. Paths outside the checked folders are never shown. Choose only folders you are comfortable sharing.
+- Float AI serves only the latest reply in the connected chat, and only while that chat is on screen. Each connection has its own key.
+- **Undo moves and renames** (in Folders, after Stop) reverses the last batch. Copies and new folders stay. A batch can stop halfway if storage changes. ChatGPT and you both see how far it got.
+- Moves need the same storage volume. To transfer to an SD card, ask for a copy.
+
+### ChatGPT's page
+
+There is no official interface for this, so Float AI works with the chatgpt.com page itself. In late September 2026 that page was rebuilt, which stopped 3.17–3.22 from seeing any reply. 3.23 supports both page versions, and falls back to the visible text if the page changes again.
 
 ### Manual selection
 
-Folder commands start **off**. It works in the ChatGPT tab in Float AI, both full-screen and floating. It adds no server, API key or background file monitor.
+To see every page before it is shared, choose the files yourself. This works in the ChatGPT tab, both full-screen and floating. It adds no server, API key or background file monitor.
 
 1. In **Settings → ChatGPT folders**, enable folder commands and use **Add folder**. Choose a study folder in Android's local storage picker. Add more folders separately. Each includes its subfolders. Overlapping roots are rejected so revoking one is unambiguous.
 2. In ChatGPT, wait for an empty draft, then tap **Folders → Suggest names**. Choose one saved folder. Likely generic names appear first. Check up to four files, then tap **Preview**. Changing the filter resets the selection. Check all the previews, including any files selected for you.
@@ -65,13 +78,13 @@ Folder commands start **off**. It works in the ChatGPT tab in Float AI, both ful
 
 - **Switch off** to end sessions in both windows, discard in-memory results and hide the button. **Remove** releases the saved Android permission. Switching off preserves the folder choices. Neither action recalls data already added to a website or rolls back an edit already in progress. Normal manual attachments and the separate Document button are unaffected.
 - The local picker uses Android's external storage provider for internal storage or an SD card. The folder feature never uses the older all-files browser. Each scan reads metadata only, up to 10,000 entries, about 1,000 directories, two million path characters or roughly 20 seconds. A partial scan is flagged. Choose a narrower root if needed. Hidden files and unsafe names are skipped. No permanent content index is built.
-- Supported previews are PDF pages, JPEG/PNG/WebP images and UTF-8 text excerpts. Images and PDF pages are rendered in an isolated process, resized and sent as JPEGs. Text blocks are 3,000 characters each. Scans, small print, rotated images, locked files or unusual encodings may give poor results. Only share material you are comfortable uploading.
+- Supported previews are PDF pages, JPEG/PNG/WebP images and text files. Images and PDF pages are rendered in an isolated process, resized and sent as JPEGs. Text blocks are 3,000 characters each. Scans, small print, rotated images, or locked files may give poor results. Only share material you are comfortable uploading.
 - In manual mode, a tap on **Review ChatGPT reply** looks for one command block in the latest assistant message. FIND filters the current scan locally. READ uses IDs from the reviewed selection and requests up to four pages. RENAME is available in naming mode only. Folder commands never run arbitrary code. Each command carries a temporary session ID. Manual mode never auto-sends.
-- Sessions expire after 30 minutes of inactivity. Changing provider, using New chat, changing folder permissions or closing the app clears the session and undo. Stay in the same ChatGPT conversation and window. ChatGPT may answer in ordinary text or decline a command. Review every suggestion.
+- Sessions expire after 30 minutes of inactivity. Using New chat, changing folder permissions or closing the app clears the session and undo. Stay in the same ChatGPT conversation and window. ChatGPT may answer in ordinary text or decline a command. Review every suggestion.
 
 ## Install
 
-1. On the tablet, download `FloatAI-3.22.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
+1. On the tablet, download `FloatAI-3.23.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
 2. Open Float AI and sign in on the website you want. ChatGPT starts at the left of the toolbar. For Claude, tap **Claude** in the window's toolbar and sign in there with your email (a code is sent to you; Google sign-in may not work inside the app).
 3. Tap **Open overlay permission** and turn it on.
 4. Tap **START**. When Android asks to share the screen, choose **Entire screen** (with Capture Core installed, Capture Core asks instead, once).

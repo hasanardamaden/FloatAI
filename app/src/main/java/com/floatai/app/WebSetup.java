@@ -202,32 +202,42 @@ public final class WebSetup {
      */
     static String jobJs(Site site, int id, java.util.List<String[]> files, String text, boolean send,
                         String slot, String cb, boolean wait) {
-        return jobJs(site, id, files, text, send, slot, cb, wait, null, null);
+        return jobJs(site, id, files, text, send, slot, cb, wait, "");
     }
 
     static String folderDraft(java.util.List<String[]> files, String text, String url) {
-        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, false, "compose", "result", false, url, null);
+        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, false, "compose", "result", false,
+                ",folderUrl:" + jsString(url));
     }
 
-    static String taskMessage(java.util.List<String[]> files, String text, String url, String key) {
-        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, true, "files", "result", false, url, key);
+    /** One message of a folder session. path: the chat it belongs to. text starts with marker. */
+    static String taskMessage(java.util.List<String[]> files, String text, String path, String key, String marker) {
+        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, true, "files", "result", false,
+                ",path:" + jsString(path) + ",key:" + jsString(key) + ",marker:" + jsString(marker));
+    }
+
+    static String taskStatus(String key, String marker, boolean paired, String path, String handled) {
+        return "(" + ChatGpt.TASK_STATUS + ")(" + jsString(key) + "," + jsString(marker) + "," + paired + ","
+                + jsString(path) + "," + jsString(handled) + ")";
     }
 
     private static String jobJs(Site site, int id, java.util.List<String[]> files, String text, boolean send,
-                                String slot, String cb, boolean wait, String folderUrl, String taskKey) {
-        StringBuilder arr = new StringBuilder("[");
+                                String slot, String cb, boolean wait, String more) {
+        String job = site.isChatGpt() ? ChatGpt.JOB : JOB_FN;
+        // Files are large. Reserve the space once instead of growing and copying.
+        int room = job.length() + site.js.length() + (text == null ? 0 : text.length() * 2) + 1000;
+        for (String[] f : files) room += f[0].length() + f[1].length() + f[2].length() * 2 + 20;
+        StringBuilder arr = new StringBuilder(room);
+        arr.append('(').append(job).append(")(").append(site.js).append(',').append(id).append(",[");
         for (int i = 0; i < files.size(); i++) {
             String[] f = files.get(i);
             if (i > 0) arr.append(',');
             arr.append("[\"").append(f[0]).append("\",").append(jsString(f[1])).append(',')
                .append(jsString(f[2])).append(']');
         }
-        arr.append(']');
-        String job = site.isChatGpt() ? ChatGpt.JOB : JOB_FN;
-        return "(" + job + ")(" + site.js + "," + id + "," + arr + "," + (text == null ? "null" : jsString(text))
-                + "," + send + ",{slot:" + jsString(slot) + ",cb:" + jsString(cb) + ",wait:" + wait
-                + (folderUrl == null ? "" : ",folderUrl:" + jsString(folderUrl))
-                + (taskKey == null ? "" : ",taskKey:" + jsString(taskKey)) + "});";
+        return arr.append("],").append(text == null ? "null" : jsString(text)).append(',').append(send)
+                .append(",{slot:").append(jsString(slot)).append(",cb:").append(jsString(cb)).append(",wait:").append(wait)
+                .append(more).append("});").toString();
     }
 
     /** Pictures shared to Float AI (re-run until it reports through shareResult). */

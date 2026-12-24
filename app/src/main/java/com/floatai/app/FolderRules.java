@@ -43,12 +43,65 @@ final class FolderRules {
         return pos > 0 ? name.substring(pos) : "";
     }
 
+    /** Files with a page preview. */
     static boolean supported(String name) {
         switch (extension(name).toLowerCase(Locale.ROOT)) {
-            case ".pdf": case ".txt": case ".md": case ".csv": case ".log": case ".tsv": case ".jpeg": case ".jpg": case ".png": case ".webp":
+            case ".pdf": case ".jpeg": case ".jpg": case ".png": case ".webp": return true;
+            default: return text(name);
+        }
+    }
+
+    static boolean text(String name) {
+        switch (extension(name).toLowerCase(Locale.ROOT)) {
+            case ".txt": case ".md": case ".csv": case ".log": case ".tsv": case ".json": case ".xml": case ".html": case ".htm":
+            case ".tex": case ".bib": case ".srt": case ".ini": case ".yaml": case ".yml": case ".py": case ".java": case ".kt":
+            case ".c": case ".h": case ".cpp": case ".js": case ".ts": case ".css": case ".sql": case ".m": case ".r":
                 return true;
             default: return false;
         }
+    }
+
+    /** Whole files a chat can take. Everything else can still be listed, moved and renamed. */
+    static boolean attachable(String name) { return !mime(name).isEmpty(); }
+
+    static String mime(String name) {
+        switch (extension(name).toLowerCase(Locale.ROOT)) {
+            case ".pdf": return "application/pdf";
+            case ".jpg": case ".jpeg": return "image/jpeg";
+            case ".png": return "image/png";
+            case ".webp": return "image/webp";
+            case ".gif": return "image/gif";
+            case ".doc": return "application/msword";
+            case ".docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case ".ppt": return "application/vnd.ms-powerpoint";
+            case ".pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case ".xls": return "application/vnd.ms-excel";
+            case ".xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case ".odt": return "application/vnd.oasis.opendocument.text";
+            case ".ods": return "application/vnd.oasis.opendocument.spreadsheet";
+            case ".odp": return "application/vnd.oasis.opendocument.presentation";
+            case ".rtf": return "application/rtf";
+            case ".epub": return "application/epub+zip";
+            case ".ipynb": case ".json": return "application/json";
+            case ".csv": return "text/csv";
+            case ".md": return "text/markdown";
+            case ".html": case ".htm": return "text/html";
+            default: return text(name) ? "text/plain" : "";
+        }
+    }
+
+    /** Notes aren't always UTF-8. Fall back to the Windows code page of the tablet's language. */
+    static String decode(byte[] bytes, String language) {
+        if (bytes.length >= 2 && ((bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xFE)
+                || (bytes[0] == (byte) 0xFE && bytes[1] == (byte) 0xFF))) return new String(bytes, StandardCharsets.UTF_16);
+        int skip = bytes.length >= 3 && bytes[0] == (byte) 0xEF && bytes[1] == (byte) 0xBB && bytes[2] == (byte) 0xBF ? 3 : 0;
+        java.nio.CharBuffer out = java.nio.CharBuffer.allocate(bytes.length - skip + 1);
+        java.nio.charset.CoderResult end = StandardCharsets.UTF_8.newDecoder()
+                .decode(java.nio.ByteBuffer.wrap(bytes, skip, bytes.length - skip), out, false); // a cut last character is fine
+        if (!end.isError()) return out.flip().toString();
+        String legacy = "tr".equals(language) || "az".equals(language) ? "windows-1254" : "windows-1252";
+        return new String(bytes, java.nio.charset.Charset.isSupported(legacy)
+                ? java.nio.charset.Charset.forName(legacy) : StandardCharsets.ISO_8859_1);
     }
 
     static boolean generic(String name) {

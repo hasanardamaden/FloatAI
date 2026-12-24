@@ -45,7 +45,10 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
     private final LinearLayout toolbar;
     private AutoFolders auto;
     private List<FileTask.Edit> reverse = Collections.emptyList();
+    /** The approved part of a proposal while it runs. */
+    private List<FileTask.Edit> applying;
     private AlertDialog dialog;
+    private Runnable closing;
     private StudyTree active;
     private FolderSession session;
     private List<StudyTree.Change> undo = Collections.emptyList();
@@ -66,18 +69,36 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         if (key == null || FolderAccess.ENABLED.equals(key) || FolderAccess.ROOTS.equals(key)) reset();
     }
 
+    /** The window is closed or shows another AI. A connected chat waits until it's back. */
     void pause() {
+        quiet();
+        if (auto != null) auto.suspend(true);
+    }
+
+    /** The ChatGPT window is on screen again. */
+    void resume() {
+        if (auto == null) return;
+        auto.suspend(false);
+        relabel();
+    }
+
+    /** The toolbar was rebuilt. */
+    void relabel() { taskLabel(auto == null ? null : auto.label()); }
+
+    private void quiet() {
         generation++;
-        stopTask();
         if (active != null) active.stop.cancel();
         active = null;
+        closing = null;
         if (dialog != null) dialog.dismiss();
         dialog = null;
+        if (auto != null && applying == null) auto.askAgain();
     }
 
     void reset() {
         permissionsVersion++;
-        pause();
+        quiet();
+        stopTask();
         session = null;
         undo = Collections.emptyList();
         reverse = Collections.emptyList();
@@ -89,7 +110,10 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         Prefs.get(ui).unregisterOnSharedPreferenceChangeListener(this);
     }
 
-    private final Runnable expire = this::reset;
+    private final Runnable expire = () -> {
+        if (auto != null) extend(); // a connected chat has its own limit
+        else reset();
+    };
     private void extend() {
         expires = SystemClock.elapsedRealtime() + 30 * 60_000L;
         main.removeCallbacks(expire);
@@ -102,18 +126,22 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
     }
 
     private boolean live() {
-        if (!available() || !address.equals(web.getUrl()) || SystemClock.elapsedRealtime() >= expires) {
-            pause();
+        String here = web.getUrl();
+        if (!available() || SystemClock.elapsedRealtime() >= expires
+                || !(AutoFolders.sameChat(address, here) || newConversation(address, here))) {
+            quiet();
             toast("Chat or folder access changed. Open Folders again.");
             return false;
         }
+        address = here;
         return true;
     }
 
     void open() {
         if (auto != null) {
+            quiet();
             stopTask();
-            toast("Task stopped. Check the chat for any draft or pages already added.");
+            toast("Disconnected. ChatGPT can't use your folders any more.");
             return;
         }
         if (!available()) { toast("Enable folders in Settings and open ChatGPT."); return; }
@@ -122,16 +150,16 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
             return;
         }
         if (SystemClock.elapsedRealtime() >= expires) reset();
-        pause();
+        quiet();
         extend();
         address = web.getUrl();
-        if (session != null && !session.chat.equals(address) && !newConversation(session.chat, address))
+        if (session != null && !AutoFolders.sameChat(session.chat, address) && !newConversation(session.chat, address))
             session = null;
         LinearLayout body = column();
         button(body, "Connect this chat", () -> taskSetup(true));
-        text(body, "Ask directly in ChatGPT for five minutes. Keep this window open.", false);
-        button(body, "Automatic task", () -> taskSetup(false));
-        text(body, "Ask in your own words. Float AI finds files and asks before making changes.", false);
+        text(body, "Then just ask in the chat. ChatGPT can list, search, read and get files, and propose changes.", false);
+        button(body, "Connect and ask", () -> taskSetup(false));
+        text(body, "The same, starting with a question about your files.", false);
         if (!reverse.isEmpty()) button(body, "Undo moves and renames…", () -> reviewEdits(reverse, true));
         if (session != null && !session.shared.isEmpty()) {
             text(body, "Current folder\n" + FolderAccess.label(session.root), true);
@@ -179,13 +207,14 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
             boxes.add(box);
             body.addView(box);
         }
-        text(body, connect ? "Connecting sends folder names and instructions to this ChatGPT conversation. "
-                + "Then type normally in chat. For five minutes ChatGPT can request filenames and paths in these folders. "
-                + "The connection ends when you review edits or leave the chat." : "Starting sends your question and selected folder names to ChatGPT, then automatically "
-                + "shares matching names and relative paths. Choose only folders you trust.", false);
-        CheckBox read = check("Allow requested pages to be sent automatically (up to 8)", true);
+        text(body, (connect ? "Connecting posts the folder names and instructions in this chat. "
+                : "This posts your question, the folder names and matching filenames in this chat. ")
+                + "ChatGPT can then request names and paths in these folders and their subfolders. "
+                + "Choose only folders you are fine with sharing.", false);
+        CheckBox read = check("Send requested pages and files automatically", true);
         body.addView(read);
-        text(body, "Stay in this chat. Tap Stop on the toolbar to end the task. You review all file changes.", false);
+        text(body, "You approve every change first. The connection waits while this window is closed. "
+                + "It ends when you tap Stop on the toolbar, start a new chat, or after 30 minutes without a file request.", false);
         button(body, connect ? "Connect" : "Start and send", () -> {
             String prompt = question.getText().toString().trim();
             if (!connect && prompt.isEmpty()) { toast("Enter your question or instruction."); return; }
@@ -200,7 +229,15 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
             extend();
             auto = new AutoFolders(web, IO, selected, read.isChecked(), new AutoFolders.Listener() {
                 @Override public void status(String status) { taskLabel(status); }
+                @Override public void notice(String text) { toast(text); }
+                @Override public void review(List<FileTask.Edit> changes) {
+                    extend();
+                    address = web.getUrl();
+                    reviewEdits(changes, false);
+                }
                 @Override public void fallback(String reason, String pairing) {
+                    extend();
+                    address = web.getUrl();
                     LinearLayout help = column();
                     text(help, reason + " You can copy the outgoing text, which may contain folder names or document text, "
                             + "then paste and send it in this same chat. Keep your existing draft safe first.", false);
@@ -213,20 +250,21 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
                         flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
                         data.getDescription().setExtras(flags);
                         clipboard.setPrimaryClip(data);
+                        closing = null;
                         dialog.dismiss();
                         auto.waitForPaste();
                     });
-                    show("Connect manually", help);
-                    if (dialog != null) dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> pause());
+                    show("Send this message yourself", help);
+                    closing = () -> { stopTask(); toast("Disconnected."); };
                 }
-                @Override public void finish(String error, List<FileTask.Edit> changes) {
+                @Override public void finish(String error) {
                     auto = null;
                     taskLabel(null);
-                    if (!available()) return;
+                    if (error == null) return;
+                    if (!available()) { toast(error); return; }
                     address = web.getUrl();
-                    if (error != null) info("Task stopped", error);
-                    else if (changes != null) reviewEdits(changes, false);
-                    else toast("File task finished. See ChatGPT for the answer.");
+                    extend();
+                    info("Folders disconnected", error);
                 }
             });
             auto.start(connect ? null : prompt);
@@ -248,17 +286,28 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
             List<FileTask.Edit> approved = new ArrayList<>();
             for (int i = 0; i < edits.size(); i++) if (boxes.get(i).isChecked()) approved.add(edits.get(i));
             if (approved.isEmpty()) { toast("No actions selected."); return; }
+            boolean chat = auto != null && !restoring;
+            closing = null;
+            applying = chat ? approved : null;
             work(approved.get(0).target().tree(), "Applying changes…",
                     tree -> new FileEdits(ui, tree.stop).apply(approved),
-                    result -> info("File results", result.report() + (result.undo().isEmpty() ? ""
-                            : "\n\nUse Folders → Undo moves and renames before ending this session.")));
+                    result -> {
+                        if (chat && result.completed() == approved.size()) {
+                            toast(result.completed() == 1 ? "Change done." : result.completed() + " changes done.");
+                            return;
+                        }
+                        info("File results", result.report() + (result.undo().isEmpty() ? ""
+                            : "\n\nTo reverse this, use Folders → Undo moves and renames."));
+                    });
         });
         show(restoring ? "Review undo" : "Review file changes", body);
+        if (auto != null && !restoring) closing = auto::declined;
     }
 
     // A newly submitted chat changes from / to /c/<id>. Pin once a *valid* reply has been seen.
     private static boolean newConversation(String before, String after) {
-        return "/".equals(Uri.parse(before).getPath()) && Uri.parse(after).getPath().startsWith("/c/");
+        String now = AutoFolders.chatPath(after);
+        return "/".equals(AutoFolders.chatPath(before)) && now != null && now.contains("/c/");
     }
 
     private void selectRoot(boolean naming) {
@@ -302,6 +351,9 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
                             reverse = edits.undo();
                             undo = Collections.emptyList();
                         }
+                        // Also when the window was closed meanwhile. The chat hears about it later.
+                        if (auto != null && applying != null) auto.applied(edits, applying);
+                        applying = null;
                     }
                     if (ticket != generation || !live()) return;
                     active = null;
@@ -311,6 +363,9 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
                 });
             } catch (Exception e) {
                 main.post(() -> {
+                    if (auto != null && applying != null)
+                        auto.refused(e instanceof IOException || e instanceof IllegalArgumentException ? e.getMessage() : null);
+                    applying = null;
                     if (ticket != generation || !live()) return;
                     active = null;
                     info("Folder action stopped", e instanceof IOException || e instanceof IllegalArgumentException
@@ -634,6 +689,7 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
     }
 
     private void show(String title, LinearLayout body) {
+        closing = null;
         if (dialog != null) dialog.dismiss();
         ScrollView scroll = new ScrollView(ui);
         body.setPadding(dp(20), dp(6), dp(20), dp(8));
@@ -645,11 +701,14 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         dialog.setOnDismissListener(closed -> {
             if (closed != dialog) return;
             dialog = null;
-            if (active != null) pause();
+            Runnable then = closing;
+            closing = null;
+            if (active != null) quiet();
+            else if (then != null) then.run();
         });
         try { dialog.show(); }
         catch (WindowManager.BadTokenException | SecurityException e) {
-            pause();
+            quiet();
             toast("Open Folders in the full-screen app.");
         }
     }

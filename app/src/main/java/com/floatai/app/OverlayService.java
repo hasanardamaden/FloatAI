@@ -1304,13 +1304,14 @@ public class OverlayService extends Service {
             w.loadUrl(url != null ? url : s.url);
         }
         boolean changed = s != site;
-        if (changed && folders != null) folders.reset();
+        if (changed && folders != null) folders.pause();
         site = s;
         web = w;
         applyPageVisibility();
         if (changed) {
             Prefs.setAi(this, s.key);
             if (toolbarRow != null) Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
+            if (folders != null && s.isChatGpt() && panelShown) folders.resume();
             if (popupSite == s && panelShown) hidePopup();
         }
     }
@@ -1425,6 +1426,7 @@ public class OverlayService extends Service {
         panelLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         panelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         wm.updateViewLayout(panel, panelLp);
+        if (folders != null && site != null && site.isChatGpt()) folders.resume();
     }
 
     private void hidePanel() {
@@ -1548,6 +1550,7 @@ public class OverlayService extends Service {
     /** Called when Settings closes: rebuild the toolbar and apply text size. */
     void reloadSettings() {
         if (toolbarRow != null) Toolbar.build(ui, toolbarRow, Toolbar.FLOATING, actions);
+        if (folders != null) folders.relabel();
         for (WebView w : webs.values()) w.getSettings().setTextZoom(Prefs.zoom(this));
     }
 

@@ -1,67 +1,49 @@
-name: Build APK
-
+name: Publish verified APK
 on:
   push:
-  workflow_dispatch:
-
+    branches: [publish-v3.23]
 permissions:
+  actions: read
   contents: write
-
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: '51636837089'
+      COMMIT: f3e422f16e3468bbc14b51b2ba369363664e8979
+      REPO: hasanardamaden/FloatAI
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Check the ChatGPT composer in offline Chrome
-        if: github.ref == 'refs/heads/boox-improvements'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/browser-test"
-          "$RUNNER_TEMP/browser-test/bin/pip" install -q playwright==1.58.0
-          javac -d qa/classes app/src/main/java/com/floatai/app/ChatGpt.java qa/Render.java
-          java -cp qa/classes com.floatai.app.Render
-          "$RUNNER_TEMP/browser-test/bin/python" qa/chat_test.py
-
-      - name: Build
-        run: |
-          set -o pipefail
-          gradle --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
-
-      - name: Save build log on failure (branch build-log)
-        if: failure() && github.ref != 'refs/heads/boox-improvements'
-        run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@users.noreply.github.com"
-          cp build.log /tmp/build.log
-          git checkout --orphan build-log
-          git rm -rf --cached . > /dev/null
-          cp /tmp/build.log build.log
-          git add build.log
-          git commit -m "build log"
-          git push -f origin build-log
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk FloatAI.apk
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: FloatAI-apk
-          path: FloatAI.apk
+          run-id: 51636837089
+          github-token: ${{ github.token }}
+      - name: Verify the tested build, its version and its signing key
+        run: |
+          test "$(gh api "repos/$REPO/actions/runs/$RUN" --jq '.head_sha + " " + .conclusion')" = "$COMMIT success"
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$TOOLS/aapt" dump badging FloatAI.apk | grep "^package: name='com.floatai.app' versionCode='27' versionName='3.23'"
+          KEY=$(keytool -exportcert -keystore app/floatai.jks -alias floatai -storepass floatai123 2>/dev/null | sha256sum | cut -d' ' -f1)
+          "$TOOLS/apksigner" verify --print-certs FloatAI.apk | tee certs.txt
+          grep -qi "certificate SHA-256 digest: $KEY" certs.txt
+          mv FloatAI.apk FloatAI-3.23.apk
+          sha256sum FloatAI-3.23.apk | tee checksum.txt
+      - name: Publish
+        run: |
+          cat > notes.md <<'NOTES'
+          ChatGPT folders work with the rebuilt chatgpt.com page again.
 
-      - name: Publish to Releases (direct download link)
-        if: github.ref != 'refs/heads/boox-improvements'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Float AI (latest build)
-          files: FloatAI.apk
-          make_latest: true
+          - Reads replies on both the old and the new ChatGPT page. 3.17 to 3.22 could not see them on the new one.
+          - ChatGPT can list and search the folders you pick, read pages, and get whole files (new) up to 10 MB each. You still approve every file change.
+          - The session stays connected after a wrong command, a closed window or a file change, and ends after 30 minutes without a file request.
+
+          Tested in simulated sessions on GitHub and offline. Not yet tested on a physical tablet or in a signed-in ChatGPT chat.
+          NOTES
+          gh release create v3.23 FloatAI-3.23.apk --repo "$REPO" --target "$COMMIT" --title 'Float AI 3.23' --notes-file notes.md --latest
+      - name: Verify anonymous APK download
+        run: |
+          rm FloatAI-3.23.apk
+          curl --retry 5 --retry-all-errors -fsSL "https://github.com/$REPO/releases/download/v3.23/FloatAI-3.23.apk" -o FloatAI-3.23.apk
+          sha256sum --check checksum.txt

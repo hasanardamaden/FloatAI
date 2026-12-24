@@ -1,67 +1,27 @@
-name: Build APK
-
+name: Publish verified APK
 on:
   push:
-  workflow_dispatch:
-
+    branches: [publish-v3.19]
 permissions:
+  actions: read
   contents: write
-
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Check the ChatGPT composer in offline Chrome
-        if: github.ref == 'refs/heads/boox-improvements'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/browser-test"
-          "$RUNNER_TEMP/browser-test/bin/pip" install -q playwright==1.58.0
-          javac -d qa/classes app/src/main/java/com/floatai/app/ChatGpt.java qa/Render.java
-          java -cp qa/classes com.floatai.app.Render
-          "$RUNNER_TEMP/browser-test/bin/python" qa/chat_test.py
-
-      - name: Build
-        run: |
-          set -o pipefail
-          gradle --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
-
-      - name: Save build log on failure (branch build-log)
-        if: failure() && github.ref != 'refs/heads/boox-improvements'
-        run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@users.noreply.github.com"
-          cp build.log /tmp/build.log
-          git checkout --orphan build-log
-          git rm -rf --cached . > /dev/null
-          cp /tmp/build.log build.log
-          git add build.log
-          git commit -m "build log"
-          git push -f origin build-log
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk FloatAI.apk
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: FloatAI-apk
-          path: FloatAI.apk
-
-      - name: Publish to Releases (direct download link)
-        if: github.ref != 'refs/heads/boox-improvements'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Float AI (latest build)
-          files: FloatAI.apk
-          make_latest: true
+          run-id: 51572040454
+          github-token: ${{ github.token }}
+      - name: Verify and publish the tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo '54ebdbc4505359e5e3122cc3ddfc63135f6d0ad0e4eb1fae186103672cb9bdf1  FloatAI.apk' | sha256sum --check
+          mv FloatAI.apk FloatAI-3.19.apk
+          gh release create v3.19 'FloatAI-3.19.apk' --repo hasanardamaden/FloatAI --target e718dada89523e3f47caf4c3ef535be0159db6d8 --title 'Float AI 3.19' --notes 'Open ChatGPT inside Float AI, tap Folders → Connect this chat and choose folders. Once connected, ask directly in chat for filenames, page previews or proposed file changes. File edits require approval. Keep the chat visible. Sessions last up to five minutes. Includes clearer send errors and a manual text fallback. Tested in offline Chrome. Live Boox testing pending.' --latest
+      - name: Verify anonymous APK download
+        run: |
+          curl --retry 5 --retry-all-errors -fsSL 'https://github.com/hasanardamaden/FloatAI/releases/download/v3.19/FloatAI-3.19.apk' -o downloaded.apk
+          echo '54ebdbc4505359e5e3122cc3ddfc63135f6d0ad0e4eb1fae186103672cb9bdf1  downloaded.apk' | sha256sum --check

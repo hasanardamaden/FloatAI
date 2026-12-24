@@ -24,6 +24,7 @@ import java.util.concurrent.Executor;
 final class AutoFolders {
     interface Listener {
         void status(String status);
+        void fallback(String reason, String pairing);
         void finish(String error, List<FileTask.Edit> changes);
     }
     private static final int TIMEOUT = 5 * 60_000;
@@ -39,7 +40,8 @@ final class AutoFolders {
     private final List<StudyTree> roots = new ArrayList<>();
     private final Map<String,StudyTree> byTree = new HashMap<>();
     private String url, sentKey, pending;
-    private boolean closed, canNavigate;
+    private boolean closed, canNavigate, linked, idle, pairing;
+    private String pasteText;
     private int checks;
 
     AutoFolders(WebView web, Executor worker, List<String> selected, boolean pages, Listener listener) {
@@ -65,6 +67,7 @@ final class AutoFolders {
     }
 
     void start(String question) {
+        linked = question == null;
         main.postDelayed(() -> end("Time limit reached. You can start a smaller task.", null), TIMEOUT);
         listener.status("Searching");
         prepare(() -> {
@@ -94,7 +97,10 @@ final class AutoFolders {
                 main.post(() -> {
                     if (!live()) return;
                     if (out.proposal != null) end(null, out.proposal);
-                    else send(script, key);
+                    else {
+                        pasteText = linked && out.files.isEmpty() ? out.message : null;
+                        send(script, key);
+                    }
                 });
             } catch (Exception e) {
                 String reason = (e instanceof IOException || e instanceof IllegalArgumentException)
@@ -144,6 +150,8 @@ final class AutoFolders {
 
     private void deliver(String script, String key) {
         if (!live()) return;
+        idle = false;
+        pairing = linked && task.turns() == 1;
         sentKey = key;
         pending = null;
         checks = 0;
@@ -152,16 +160,43 @@ final class AutoFolders {
         web.evaluateJavascript(script, ok -> {
             if (closed) return;
             if (!"true".equals(ok)) {
-                end("Couldn't send. Open a normal ChatGPT chat with an empty message box and no attachments.", null);
-            } else main.postDelayed(this::poll, 1200);
+                String why = reason(ok == null ? "" : ok.replace("\"", ""));
+                if (pasteText != null && live()) listener.fallback(why, pasteText);
+                else end(why, null);
+            } else {
+                pasteText = null;
+                main.postDelayed(this::poll, 1200);
+            }
         });
+    }
+
+    private String reason(String code) {
+        return switch (code) {
+            case "busy" -> "Another Float AI send is still active. Wait for it to finish.";
+            case "draft" -> "ChatGPT contains a draft. Save or send it first.";
+            case "attachments" -> "An attachment was detected. Remove it or start a new chat.";
+            case "running" -> "Wait for the current answer to finish.";
+            case "hidden" -> "Keep ChatGPT visible in Float AI.";
+            case "noeditor" -> "Float AI couldn't identify the ChatGPT editor in this layout.";
+            case "notext", "nosend", "checksend" -> "Couldn't confirm delivery. Check the chat and draft before trying again.";
+            case "pagecheck" -> "Couldn't verify the page upload. Check attachments in the draft.";
+            default -> "ChatGPT didn't accept the connection or this page changed. Check the chat before retrying.";
+        };
+    }
+
+    void waitForPaste() {
+        if (!live() || pasteText == null) return;
+        pasteText = null;
+        listener.status("Paste & send");
+        web.evaluateJavascript("window.__floatTask={key:" + WebSetup.jsString(sentKey) + ",state:'sent'};true",
+                ok -> { if (!closed) main.postDelayed(this::poll, 1200); });
     }
 
     private interface State { void got(String state); }
 
     private void inspect(State callback) {
         if (!live()) return;
-        web.evaluateJavascript("(" + ChatGpt.TASK_STATUS + ")(" + WebSetup.jsString(sentKey) + ")", raw -> {
+        web.evaluateJavascript("(" + ChatGpt.TASK_STATUS + ")(" + WebSetup.jsString(sentKey) + "," + linked + "," + pairing + ")", raw -> {
             if (!live()) return;
             String state;
             try {
@@ -180,7 +215,14 @@ final class AutoFolders {
                 return;
             }
             if (!"done".equals(state) && !state.startsWith("FILES ")) {
-                end("invalid".equals(state) ? "Unrecognized file command. No edits made." : INTERRUPTED, null);
+                end("invalid".equals(state) ? "Unrecognized file command. No edits made." : reason(state), null);
+                return;
+            }
+            if (linked && "done".equals(state)) {
+                pending = null;
+                if (!idle) listener.status("Connected");
+                idle = true;
+                main.postDelayed(this::poll, 2400);
                 return;
             }
             // Streaming markup can change briefly after the Stop button disappears.
@@ -191,6 +233,7 @@ final class AutoFolders {
             }
             if ("done".equals(state)) { end(null, null); return; }
             canNavigate = false;
+            pasteText = null;
             listener.status("Reading");
             prepare(() -> respond(state));
         });

@@ -128,7 +128,9 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         if (session != null && !session.chat.equals(address) && !newConversation(session.chat, address))
             session = null;
         LinearLayout body = column();
-        button(body, "Automatic task", this::taskSetup);
+        button(body, "Connect this chat", () -> taskSetup(true));
+        text(body, "Ask directly in ChatGPT for five minutes. Keep this window open.", false);
+        button(body, "Automatic task", () -> taskSetup(false));
         text(body, "Ask in your own words. Float AI finds files and asks before making changes.", false);
         if (!reverse.isEmpty()) button(body, "Undo moves and renames…", () -> reviewEdits(reverse, true));
         if (session != null && !session.shared.isEmpty()) {
@@ -158,7 +160,7 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         taskLabel(null);
     }
 
-    private void taskSetup() {
+    private void taskSetup(boolean connect) {
         if (!AutoFolders.normalChat(address)) {
             info("Open a normal chat", "Start a new ChatGPT chat or open an existing conversation.");
             return;
@@ -168,7 +170,7 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         question.setMinLines(2);
         question.setMaxLines(5);
         question.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        body.addView(question);
+        if (!connect) body.addView(question);
         text(body, "Search these folders and subfolders", true);
         List<String> roots = FolderAccess.roots(ui);
         List<CheckBox> boxes = new ArrayList<>();
@@ -177,14 +179,16 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
             boxes.add(box);
             body.addView(box);
         }
-        text(body, "Starting sends your question and selected folder names to ChatGPT, then automatically "
+        text(body, connect ? "Connecting sends folder names and instructions to this ChatGPT conversation. "
+                + "Then type normally in chat. For five minutes ChatGPT can request filenames and paths in these folders. "
+                + "The connection ends when you review edits or leave the chat." : "Starting sends your question and selected folder names to ChatGPT, then automatically "
                 + "shares matching names and relative paths. Choose only folders you trust.", false);
         CheckBox read = check("Allow requested pages to be sent automatically (up to 8)", true);
         body.addView(read);
         text(body, "Stay in this chat. Tap Stop on the toolbar to end the task. You review all file changes.", false);
-        button(body, "Start and send", () -> {
+        button(body, connect ? "Connect" : "Start and send", () -> {
             String prompt = question.getText().toString().trim();
-            if (prompt.isEmpty()) { toast("Enter your question or instruction."); return; }
+            if (!connect && prompt.isEmpty()) { toast("Enter your question or instruction."); return; }
             List<String> selected = new ArrayList<>();
             for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isChecked()) selected.add(roots.get(i));
             if (selected.isEmpty() || selected.size() > FileTask.MAX_ROOTS) {
@@ -196,6 +200,25 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
             extend();
             auto = new AutoFolders(web, IO, selected, read.isChecked(), new AutoFolders.Listener() {
                 @Override public void status(String status) { taskLabel(status); }
+                @Override public void fallback(String reason, String pairing) {
+                    LinearLayout help = column();
+                    text(help, reason + " You can copy the outgoing text, which may contain folder names or document text, "
+                            + "then paste and send it in this same chat. Keep your existing draft safe first.", false);
+                    button(help, "Copy message", () -> {
+                        if (auto == null) return;
+                        android.content.ClipboardManager clipboard = ui.getSystemService(android.content.ClipboardManager.class);
+                        if (clipboard == null) { toast("Clipboard unavailable."); return; }
+                        android.content.ClipData data = android.content.ClipData.newPlainText("Float AI", pairing);
+                        android.os.PersistableBundle flags = new android.os.PersistableBundle();
+                        flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                        data.getDescription().setExtras(flags);
+                        clipboard.setPrimaryClip(data);
+                        dialog.dismiss();
+                        auto.waitForPaste();
+                    });
+                    show("Connect manually", help);
+                    if (dialog != null) dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> pause());
+                }
                 @Override public void finish(String error, List<FileTask.Edit> changes) {
                     auto = null;
                     taskLabel(null);
@@ -206,9 +229,9 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
                     else toast("File task finished. See ChatGPT for the answer.");
                 }
             });
-            auto.start(prompt);
+            auto.start(connect ? null : prompt);
         });
-        show("Automatic task", body);
+        show(connect ? "Connect this chat" : "Automatic task", body);
     }
 
     private void reviewEdits(List<FileTask.Edit> edits, boolean restoring) {

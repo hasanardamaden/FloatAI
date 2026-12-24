@@ -9,7 +9,9 @@ final class ChatGpt {
 
     private static final String STOP = """
             function running() {
-                return !!document.querySelector('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Yanıt oluşturmayı durdur"]');
+                return Array.from(document.querySelectorAll('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Yanıt oluşturmayı durdur"]'))
+                        .some(b => b.getClientRects().length && !b.closest('[inert],[aria-hidden="true"]') &&
+                            getComputedStyle(b).visibility === 'visible');
             }
             """;
 
@@ -34,7 +36,7 @@ final class ChatGpt {
     // Only an explicit, visible file task polls this. Match the newest user turn before returning
     // one tool block. Ordinary answers and the rest of the conversation never leave the WebView.
     static final String TASK_STATUS = """
-            function(key) {
+            function(key, linked, pairing) {
                 if (window !== window.top || location.origin !== 'https://chatgpt.com' ||
                     document.visibilityState !== 'visible') return 'changed';
                 const task = window.__floatTask;
@@ -51,8 +53,16 @@ final class ChatGpt {
                 let u = messages.length - 2;
                 while (u >= 0 && messages[u].dataset.messageAuthorRole !== 'user') u--;
                 // A picture chip may precede the actual message in the same author container.
-                if (u < 0 || !messages[u].innerText.split('\\n').some(line => line.trim() === 'FloatAI ' + key))
-                    return 'wait';
+                const marked = m => m.dataset.messageAuthorRole === 'user' &&
+                    m.innerText.split('\\n').some(line => line.trim() === 'FloatAI ' + key);
+                if (u < 0) return 'wait';
+                if (!marked(messages[u])) {
+                    if (!linked) return 'wait';
+                    // Only later turns in this same conversation can reuse the current session key.
+                    let anchor = u-1;
+                    while (anchor >= 0 && !marked(messages[anchor])) anchor--;
+                    if (anchor < 0) return 'wait';
+                } else if (pairing) return 'done';
                 const blocks = last.querySelectorAll('pre code');
                 if (blocks.length > 1) return 'done';
                 const node = blocks.length === 1 ? blocks[0] : last;
@@ -89,9 +99,10 @@ final class ChatGpt {
     // Function signature matches WebSetup.jobJs. Deliberately never retry a click or a paste.
     static final String JOB = """
             function(unused, id, files, text, send, options) {
-                if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat) return false;
+                if (location.origin !== 'https://chatgpt.com') return false;
                 const folder = typeof options.folderUrl === 'string';
                 const auto = folder && typeof options.taskKey === 'string';
+                if (!auto && !window.FloatAIChat) return false;
                 if (folder && (location.href !== options.folderUrl || send !== auto || window !== window.top)) return false;
                 if (auto && (!/^[0-9a-f]{12}$/.test(options.taskKey) ||
                     !text || !text.startsWith('FloatAI ' + options.taskKey))) return false;
@@ -103,7 +114,7 @@ final class ChatGpt {
                     if (auto) task.state = result;
                     else FloatAIChat.postMessage(options.cb + ':' + result);
                 };
-                if (window.__floatBusy) { report('busy'); return !folder; }
+                if (window.__floatBusy) { report('busy'); return auto ? 'busy' : !folder; }
                 window.__floatBusy = id;
                 if (auto) window.__floatTask = task;
                 const interrupted = () => auto && (window.__floatTask !== task ||
@@ -120,10 +131,11 @@ final class ChatGpt {
                     return null;
                 }
                 const editor = () => shown('#prompt-textarea[contenteditable="true"]') ||
-                    shown('textarea#prompt-textarea,textarea[name="prompt-textarea"]');
+                    shown('textarea#prompt-textarea,textarea[name="prompt-textarea"]') ||
+                    shown('[data-testid="composer"] [contenteditable="true"][role="textbox"],#thread-bottom .ProseMirror[contenteditable="true"],form .ProseMirror[contenteditable="true"],[data-testid="composer"] textarea');
                 const read = e => clean(e.tagName === 'TEXTAREA' ? e.value : e.innerText);
                 const visible = () => document.visibilityState === 'visible';
-                const submit = () => shown('button[data-testid="send-button"],button[aria-label="Send prompt"],button[aria-label="İstem gönder"]');
+                const submit = () => shown('button[data-testid="send-button"],button#composer-submit-button:not([data-testid="voice-mode-button"]):not([aria-label*="voice" i]):not([data-testid="stop-button"])[aria-label*="send" i],button[aria-label="Send prompt"],button[aria-label="İstem gönder"]');
                 const scope = e => e.closest('form,[data-testid="composer"],#thread-bottom') || e.parentElement;
                 function previews(e) {
                     const root = scope(e);
@@ -166,10 +178,11 @@ final class ChatGpt {
                 }
                 if (folder) {
                     const field = editor();
-                    if (!field || !visible() || document.readyState !== 'complete' || running() ||
-                        read(field) || previews(field)) {
+                    const reason = !visible() ? 'hidden' : !field ? 'noeditor' :
+                        running() ? 'running' : read(field) ? 'draft' : previews(field) ? 'attachments' : '';
+                    if (reason) {
                         window.__floatBusy = 0;
-                        return false;
+                        return auto ? reason : false;
                     }
                 }
                 async function run() {
@@ -178,7 +191,7 @@ final class ChatGpt {
                     while (Date.now() - start < 45000) {
                         e = editor();
                         if (folder) {
-                            if (!e || !visible() || document.readyState !== 'complete' || location.href !== options.folderUrl)
+                            if (!e || !visible() || location.href !== options.folderUrl)
                                 return 'changed';
                             break;
                         }
@@ -225,7 +238,7 @@ final class ChatGpt {
                         for (let k = 0; k < 40; k++) {
                             await delay(250);
                             if (running()) {
-                                if (window.__floatStatus) window.__floatStatus();
+                                if (window.__floatStatus && window.FloatAIChat) window.__floatStatus();
                                 return 'sent';
                             }
                             if (editor() && !read(editor()) && location.pathname !== path) return 'sent';

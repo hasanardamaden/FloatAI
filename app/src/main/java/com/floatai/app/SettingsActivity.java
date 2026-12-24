@@ -76,7 +76,7 @@ public class SettingsActivity extends Activity {
         folders.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
         folders.setChecked(FolderAccess.enabled(this));
         root.addView(folders);
-        root.addView(text("In ChatGPT, tap Folders → Automatic task. Search includes subfolders. "
+        root.addView(text("In ChatGPT, tap Folders → Connect this chat, then ask in the chat. Search includes subfolders. "
                 + "Each task can send matching names and, if you allow it, document pages. "
                 + "You approve changes first. Switching off stops tasks. Remove releases saved access.", 15, false));
         folderList = new LinearLayout(this);

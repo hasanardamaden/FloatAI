@@ -171,7 +171,7 @@ with sync_playwright() as p:
     page.wait_for_function('!window.__floatBusy',timeout=5000)
     assert page.evaluate('clicks===0') and poll()=='changed'
     setup(draft='Preserve my draft')
-    assert not auto()
+    assert auto() == 'draft'
     assert page.evaluate("document.querySelector('#prompt-textarea').innerText==='Preserve my draft'")
     setup()
     assert auto()
@@ -186,5 +186,43 @@ with sync_playwright() as p:
     setup(url='https://auth.openai.com/')
     assert not auto() and poll()=='changed'
     print('PASS auto cancel, login page, draft, concurrent typing and navigation guards',flush=True)
+    setup()
+    page.evaluate("""()=>{
+        delete window.FloatAIChat;
+        const editor=document.querySelector('#prompt-textarea');
+        editor.removeAttribute('id'); editor.className='ProseMirror';
+        const hidden=document.createElement('button');
+        hidden.dataset.testid='stop-button';hidden.hidden=true;
+        document.body.appendChild(hidden);
+    }""")
+    assert auto() is True
+    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
+    page.evaluate("document.querySelector('button').dataset.testid='send-button'")
+    def connected(pairing=True):
+        return page.evaluate(task+'('+json.dumps(key)+',true,'+json.dumps(pairing)+')')
+    append('user','Old prompt')
+    append('assistant',listing)
+    assert connected()=='wait'
+    append('user','FloatAI '+key+'\nConnect')
+    append('assistant',listing)
+    assert connected()=='done'
+    append('user','What is in forprompt?')
+    append('assistant',listing)
+    assert connected()==listing and poll()=='wait'
+    append('user','Another question')
+    append('assistant','FILES aabbccddeeff\nREAD F1 1')
+    assert connected()=='invalid'
+    print('PASS linked chat, alternate editor without bridge, hidden stop button, stale key and pre-connection history',flush=True)
+    setup()
+    page.evaluate("document.querySelector('#prompt-textarea').remove()")
+    assert auto()=='noeditor'
+    page.evaluate("window.__floatTask={key:'0123456789ab',state:'sent'}")
+    append('user','FloatAI '+key+'\nManual pairing')
+    append('assistant','Tablet connected')
+    assert connected()=='done'
+    append('user','List my files')
+    append('assistant',listing)
+    assert connected()==listing
+    print('PASS manual connection and chat command',flush=True)
     assert not errors,errors
     browser.close()

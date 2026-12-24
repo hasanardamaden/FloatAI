@@ -41,6 +41,14 @@ public class FileTaskTest {
                 new StudyTree.Doc(id,"Notes.pdf","application/pdf",128,81,320), id));
     }
 
+    @Test public void connectionSharesOnlyRootsUntilRequested() {
+        FileTask t = task(true);
+        String first = t.start(null);
+        assertTrue(first.contains("D1 Uni") && first.contains("D3 Inbox"));
+        assertFalse(first.contains("Circuits.pdf") || first.contains("Mathematics"));
+        assertTrue(command(t, "LIST D1 0").listing().contains("Circuits.pdf"));
+    }
+
     @Test public void scopedDiscoveryAccentsAndRelativeNames() {
         FileTask t = task(true);
         String initial = t.start("Find calisma and differential equations notes");

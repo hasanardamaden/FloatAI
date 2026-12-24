@@ -266,6 +266,7 @@ final class AutoFolders {
                         StudyTree src = byTree.get(read.file().parent().tree());
                         StudyPages.Page page = reader.read(src, src.current(doc.id(), doc.parent()), read.id(), read.page(), false);
                         data.append(page.label()).append('\n');
+                        if (page.lost()) data.append("Use GET F").append(read.id()).append(" to see everything on it.\n");
                         if (page.file() != null) attachments.add(page.file());
                         else data.append(page.text()).append("\nEnd of ").append(doc.name()).append(" page ").append(read.page()).append('\n');
                     } catch (IOException e) {

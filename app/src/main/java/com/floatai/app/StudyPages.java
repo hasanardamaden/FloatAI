@@ -15,6 +15,7 @@ import android.os.Messenger;
 import android.os.ParcelFileDescriptor;
 import android.util.Base64;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -28,7 +29,10 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
     private volatile CompletableFuture<Bundle> pending;
     private static final int BLOCK = 3000, MAX_TEXT = 3_000_000;
 
-    record Page(String label, String text, String[] file, Bitmap thumbnail) {}
+    /** lost: the picture lacks some handwriting or notes of the page. */
+    record Page(String label, String text, String[] file, Bitmap thumbnail, boolean lost) {
+        Page(String label, String text, String[] file, Bitmap thumbnail) { this(label, text, file, thumbnail, false); }
+    }
 
     StudyPages(Context c) { app = c.getApplicationContext(); }
 
@@ -89,7 +93,8 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
             return new Page(label + " • page " + page + "/" + blocks, text, null, null);
         }
         Bundle result;
-        try (ParcelFileDescriptor fd = tree.open(doc)) {
+        boolean pdf = ext.equals(".pdf");
+        try (ParcelFileDescriptor fd = tree.open(doc); ParcelFileDescriptor scratch = pdf ? scratch() : null) {
             if (!bound) {
                 bound = app.bindService(new Intent(app, PageService.class), this, Context.BIND_AUTO_CREATE);
                 if (!bound) throw new IOException("Page renderer unavailable.");
@@ -100,7 +105,8 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
             Bundle input = new Bundle();
             input.putParcelable("file", fd);
             input.putInt("page", page);
-            input.putBoolean("pdf", ext.equals(".pdf"));
+            input.putBoolean("pdf", pdf);
+            if (scratch != null) input.putParcelable("scratch", scratch);
             request.setData(input);
             request.replyTo = new Messenger(new Handler(Looper.getMainLooper(), msg -> {
                 reply.complete(msg.getData());
@@ -128,7 +134,18 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
         Bitmap thumb = thumbnail ? BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opt) : null;
         if (thumbnail && thumb == null) throw new IOException("Invalid preview.");
         String file = "doc-" + id + "-p" + page + ".jpg";
-        return new Page(label + " • page " + page + "/" + count + " • " + file, "",
-                new String[]{Base64.encodeToString(jpeg, Base64.NO_WRAP), "image/jpeg", file}, thumb);
+        boolean lost = result.getBoolean("lost");
+        return new Page(label + " • page " + page + "/" + count + " • " + file
+                + (lost ? " • some handwriting or notes may be missing" : ""), "",
+                new String[]{Base64.encodeToString(jpeg, Base64.NO_WRAP), "image/jpeg", file}, thumb, lost);
+    }
+
+    /** An already deleted cache file, where the renderer puts the handwriting layer of one page. */
+    private ParcelFileDescriptor scratch() {
+        try {
+            File file = File.createTempFile("page", null, app.getCacheDir());
+            try { return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE); }
+            finally { file.delete(); }
+        } catch (IOException e) { return null; }
     }
 }

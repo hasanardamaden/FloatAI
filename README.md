@@ -19,7 +19,7 @@ Puts the Gemini, Claude and ChatGPT websites, signed in with **your own accounts
 - Pick the model in the site's own model menu.
 - E-ink tweaks: animations and transitions are turned off, the page stays in light mode, and the window is black and white.
 
-## ChatGPT folders (3.23)
+## ChatGPT folders (3.24)
 
 ChatGPT can work with folders on the tablet that you pick: list and search them, read pages, get whole files, and propose new folders, moves, copies and renames. You approve every change on the tablet first.
 
@@ -35,7 +35,7 @@ ChatGPT answers with a small code block, Float AI runs it and posts the result a
 | --- | --- |
 | `LIST ALL`, `LIST D1`, `LIST ALL circuits` | Folders and files with size and date, or a search in names |
 | `MORE`, `RECENT` | The rest of the last list, the newest files |
-| `READ F1`, `READ F1 2-5` | Pages as pictures, or text. Up to 6 pages at once, 60 per connection |
+| `READ F1`, `READ F1 2-5` | Pages as pictures, including handwriting and highlights saved in the PDF, or text. Up to 6 pages at once, 60 per connection |
 | `GET F1 F2` | The original files as attachments. Up to 4 at once, 10 MB each. Word, Excel, PowerPoint, PDF, text and pictures |
 | `CREATE N1 D1 Name`, `MOVE F1 D2`, `COPY F1 D2`, `RENAME F1 Name.pdf` | Proposed changes. Up to 30 at once. There is no delete and nothing is overwritten |
 
@@ -52,6 +52,10 @@ If ChatGPT gets a command wrong, Float AI tells it why and it can try again. The
 If the message box can't be found, Float AI offers the message for you to copy, paste and send.
 
 The connection ends with Stop, New chat, a change of the saved folders, or after 30 minutes without a file request.
+
+### Handwriting in PDFs
+
+NeoReader writes your notes into the PDF when you close the document, or with **Embed PDF** in its handwriting toolbar. ChatGPT sees them after that. Android's own PDF renderer leaves such notes out, so Float AI draws them onto the page picture. If some can't be drawn, the page says so and ChatGPT is told to get the whole file.
 
 ### What is shared
 
@@ -84,7 +88,7 @@ To see every page before it is shared, choose the files yourself. This works in 
 
 ## Install
 
-1. On the tablet, download `FloatAI-3.23.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
+1. On the tablet, download `FloatAI-3.24.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
 2. Open Float AI and sign in on the website you want. ChatGPT starts at the left of the toolbar. For Claude, tap **Claude** in the window's toolbar and sign in there with your email (a code is sent to you; Google sign-in may not work inside the app).
 3. Tap **Open overlay permission** and turn it on.
 4. Tap **START**. When Android asks to share the screen, choose **Entire screen** (with Capture Core installed, Capture Core asks instead, once).

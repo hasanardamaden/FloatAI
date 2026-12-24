@@ -195,7 +195,7 @@ final class FileTask {
                 + key + ". Then one command per line.\n"
                 + "LIST ALL shows folders and files, subfolders included. LIST D1 shows one folder. Add words to search names, as in LIST ALL circuits\n"
                 + "MORE continues the last list. RECENT shows the newest files.\n"
-                + (allowRead ? "READ F1 shows page 1 of a PDF, image or text file. READ F1 2-5 shows more pages, up to " + TURN_PAGES + " at once.\n"
+                + (allowRead ? "READ F1 shows page 1 of a PDF, with handwriting and highlights, or of an image or text file. READ F1 2-5 shows more pages, up to " + TURN_PAGES + " at once.\n"
                     + "GET F1 attaches the original file. Use it for Word, Excel, PowerPoint or a whole PDF, up to " + TURN_FILES + " files at once.\n"
                     : "Reading and attaching files is switched off. Work with names only.\n")
                 + "CREATE N1 D1 Folder name makes a folder in D1. Later lines can use N1 as a destination.\n"

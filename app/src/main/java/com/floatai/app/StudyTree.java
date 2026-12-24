@@ -10,6 +10,7 @@ import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -167,6 +168,37 @@ final class StudyTree {
         }
     }
 
+    static boolean confirmedRelocation(Doc before, Set<String> oldFolder, Doc after, String expectedId) {
+        return !oldFolder.contains(FolderRules.key(before.name)) && !before.id.equals(expectedId)
+                && after.id.equals(expectedId) && !after.directory()
+                && before.size >= 0 && before.size == after.size
+                && before.modified > 0 && before.modified == after.modified;
+    }
+
+    /** One provider call, never retried. The caller has already checked the source and reserved next. */
+    String relocate(Doc before, StudyTree dest, String parent, String next) throws IOException {
+        boolean rename = before.parent().equals(parent);
+        if (rename ? dest != this : !next.equals(before.name)) throw new IOException("Invalid destination.");
+        String expected = parent + "/" + next;
+        dest.uri(expected);
+        Uri result;
+        try {
+            result = rename
+                    ? DocumentsContract.renameDocument(resolver, uri(before.id), next)
+                    : DocumentsContract.moveDocument(resolver, uri(before.id), uri(before.parent()), dest.uri(parent));
+        } catch (FileNotFoundException missing) {
+            // Android 9 can look up the old path AFTER the filesystem rename succeeded.
+            // Only accept a verifiable change in our two grants. Never repeat the operation.
+            check(true);
+            dest.check(true);
+            Set<String> oldNames = occupied(before.parent());
+            if (confirmedRelocation(before, oldNames, dest.current(expected, parent), expected)) return expected;
+            throw new IOException("Couldn't verify the file change. Check both locations.", missing);
+        }
+        if (result == null) throw new IOException("Android didn't confirm the operation.");
+        return DocumentsContract.getDocumentId(result);
+    }
+
     void requireDestination(String id) throws IOException {
         check(true);
         try (Cursor c = resolver.query(uri(id), COLUMNS, null, null, null, stop)) {
@@ -229,9 +261,7 @@ final class StudyTree {
             try {
                 unchanged(d);
                 check(true);
-                Uri renamed = DocumentsContract.renameDocument(resolver, uri(d.id), ch.next);
-                if (renamed == null) throw new IOException();
-                String newId = DocumentsContract.getDocumentId(renamed);
+                String newId = relocate(d, this, d.parent(), ch.next);
                 if (!newId.startsWith(d.parent() + "/") || newId.equals(d.id)) throw new IOException();
                 Doc actual = current(newId, d.parent());
                 undo.add(new Change(actual, d.name));

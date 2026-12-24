@@ -3,6 +3,7 @@ package com.floatai.app;
 import org.junit.Test;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import static org.junit.Assert.*;
 
 public class FileTaskTest {
@@ -25,6 +26,19 @@ public class FileTaskTest {
 
     private FileTask.Response command(FileTask t, String text) {
         return t.accept("FILES " + t.token() + "\n" + text);
+    }
+
+    @Test public void android9MissingOldPathNeedsAnExactResult() {
+        StudyTree.Doc old = file(INBOX, "Scan.pdf"), next = file(MATH, "Notes.pdf");
+        String id = next.id();
+        assertTrue(StudyTree.confirmedRelocation(old, Set.of(), next, id));
+        assertFalse(StudyTree.confirmedRelocation(old, Set.of("scan.pdf"), next, id));
+        assertFalse(StudyTree.confirmedRelocation(old, Set.of(), old, old.id()));
+        assertFalse(StudyTree.confirmedRelocation(old, Set.of(), file(ROOT,"Notes.pdf"), id));
+        assertFalse(StudyTree.confirmedRelocation(old, Set.of(),
+                new StudyTree.Doc(id,"Notes.pdf","application/pdf",127,80,320), id));
+        assertFalse(StudyTree.confirmedRelocation(old, Set.of(),
+                new StudyTree.Doc(id,"Notes.pdf","application/pdf",128,81,320), id));
     }
 
     @Test public void scopedDiscoveryAccentsAndRelativeNames() {

@@ -146,7 +146,7 @@ final class FileEdits {
         StudyTree t = tree(f.parent());
         t.unchanged(f.doc());
         t.check(true);
-        String id = resultId(DocumentsContract.renameDocument(resolver, t.uri(f.doc().id()), next));
+        String id = t.relocate(f.doc(), t, f.parent().id(), next);
         return new File(f.parent(), t.current(id, f.parent().id()));
     }
 
@@ -155,8 +155,7 @@ final class FileEdits {
         src.unchanged(f.doc());
         src.check(true);
         dest.check(true);
-        String id = resultId(DocumentsContract.moveDocument(resolver, src.uri(f.doc().id()),
-                src.uri(f.parent().id()), dest.uri(destination.id())));
+        String id = src.relocate(f.doc(), dest, destination.id(), f.doc().name());
         // Resolve the new ID under the destination grant, even when the provider returned a source tree URI.
         return new File(destination.existing(), dest.current(id, destination.id()));
     }
@@ -210,7 +209,8 @@ final class FileEdits {
                     length += count;
                 }
             }
-            if ((f.doc().size() >= 0 && length != f.doc().size()) || dest.current(id, parent).size() != length)
+            StudyTree.Doc written = dest.current(id, parent);
+            if ((f.doc().size() >= 0 && length != f.doc().size()) || written.size() != length)
                 throw new IOException("Incomplete copy.");
             src.check(false);
             src.unchanged(f.doc());
@@ -218,7 +218,7 @@ final class FileEdits {
             if (dest.occupied(parent).contains(FolderRules.key(e.name())))
                 throw new IOException("Destination appeared during copy.");
             stop.throwIfCanceled();
-            String actual = resultId(DocumentsContract.renameDocument(resolver, staged, e.name()));
+            String actual = dest.relocate(written, dest, parent, e.name());
             finished = true;
             if (!actual.equals(parent + "/" + e.name())) throw new IOException("Android chose a different name.");
         } finally {

@@ -58,19 +58,28 @@ final class AutoFolders {
         }
     }
 
-    static boolean normalChat(String url) {
-        if (Site.forUrl(url) != Site.get(Site.CHATGPT)) return false;
-        try {
-            String path = java.net.URI.create(url).getRawPath();
-            return "/".equals(path) || path.matches("/c/[A-Za-z0-9_-]+/?");
-        } catch (IllegalArgumentException e) { return false; }
-    }
+    static boolean normalChat(String url) { return chatPath(url) != null; }
 
-    // ChatGPT changes query parameters, fragments and sometimes the trailing slash
-    // while opening a conversation. Only the path identifies the chat on this origin.
+    // ChatGPT has several conversation routes. Check origin and exclude non-chat surfaces.
+    // The current keyed user message, not a guessed conversation ID format, proves pairing.
     static String chatPath(String address) {
-        if (!normalChat(address)) return null;
-        String path = java.net.URI.create(address).getRawPath();
+        if (address == null) return null;
+        int end = address.length();
+        for (char delimiter : new char[]{'?', '#'}) {
+            int i = address.indexOf(delimiter);
+            if (i >= 0) end = Math.min(end, i);
+        }
+        String base = address.substring(0, end);
+        if (Site.forUrl(base) != Site.get(Site.CHATGPT)) return null;
+        String path = java.net.URI.create(base).getPath();
+        if (path == null || path.isEmpty()) return "/";
+        if (path.contains("//") || path.contains("\\") || path.matches(".*[\\p{Cntrl}].*")) return null;
+        for (String segment : path.split("/")) {
+            switch (segment.toLowerCase(java.util.Locale.ROOT)) {
+                case ".", "..", "share", "shared", "auth", "login", "logout", "signup",
+                        "oauth", "signin", "backend-api", "api", "settings" -> { return null; }
+            }
+        }
         return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length()-1) : path;
     }
 
@@ -168,7 +177,7 @@ final class AutoFolders {
         sentKey = key;
         pending = null;
         checks = manualChecks = loadingChecks = 0;
-        canNavigate = task.turns() == 1 && "/".equals(java.net.URI.create(url).getPath());
+        canNavigate = task.turns() == 1;
         listener.status("Chat " + task.turns());
         web.evaluateJavascript(script, ok -> {
             if (closed) return;
@@ -259,6 +268,13 @@ final class AutoFolders {
                 main.postDelayed(this::poll, ++checks < 8 ? 1300 : 2400);
                 return;
             }
+            if (linked && "invalid".equals(state)) {
+                pending = null;
+                idle = false;
+                listener.status("Waiting");
+                main.postDelayed(this::poll, 2400);
+                return;
+            }
             if (!"done".equals(state) && !state.startsWith("FILES ")) {
                 end("invalid".equals(state) ? "Unrecognized file command. No edits made." : reason(state), null);
                 return;
@@ -301,7 +317,7 @@ final class AutoFolders {
             return false;
         }
         if (!normalChat(here)) {
-            end("The window left a supported ChatGPT conversation.", null);
+            end("Folder access stopped outside a private ChatGPT chat.", null);
             return false;
         }
         if (!sameChat(url, here)) {

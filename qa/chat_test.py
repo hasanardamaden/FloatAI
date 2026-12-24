@@ -336,5 +336,29 @@ with sync_playwright() as p:
     append('user','FloatAI '+key+'\nConnect')
     assert recovering()=='changed'
     print('PASS new chat address changes, reload before reply, keyed recovery, no resend or revival after Stop',flush=True)
+    setup()
+    assert auto()
+    answer(key,'Tablet connected')
+    page.evaluate("history.pushState({}, '', '/work/threads/abc:123?mode=work')")
+    assert recovering()=='done'
+    append('user','Show my tablet files')
+    append('assistant','list')
+    assert recovering()=='FILES '+key+'\nLIST ALL 0'
+    for cmd, normalized in [('list d2 books','LIST D2 0 books'),('read f2','READ F2 1'),
+            ('READ F3 4','READ F3 4'), ('RENAME F1 Study.pdf','RENAME F1 Study.pdf'),
+            ('CREATE N1 D1 Notes','CREATE N1 D1 Notes'), ('MOVE F1 D1','MOVE F1 D1'),
+            ('COPY F1 D1','COPY F1 D1')]:
+        append('assistant',cmd)
+        assert recovering()=='FILES '+key+chr(10)+normalized
+    append('assistant','READ F1 1')
+    page.evaluate("document.body.lastChild.insertAdjacentHTML('afterbegin','<button>Copy code</button>')")
+    assert recovering()=='FILES '+key+chr(10)+'READ F1 1'
+    page.evaluate("document.body.lastChild.prepend('Example only')")
+    assert recovering()=='done'
+    append('assistant','Run arbitrary shell commands')
+    assert recovering()=='done'
+    page.evaluate("history.pushState({}, '', '/workspace/share/secret')")
+    assert recovering()=='changed'
+    print('PASS private work route, all six short commands, quoted example and shared page ignored',flush=True)
     assert not errors,errors
     browser.close()

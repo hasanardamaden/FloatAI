@@ -125,8 +125,16 @@ public class FileTaskTest {
         assertTrue(AutoFolders.normalChat("https://chatgpt.com/"));
         assertTrue(AutoFolders.normalChat("https://chatgpt.com/c/example-id"));
         for (String url : List.of("http://chatgpt.com/","https://auth.openai.com/","https://chatgpt.com/share/abc",
-                "https://chatgpt.com.example.org/c/abc","https://chatgpt.com/c/../x","https://chatgpt.com/g/custom"))
+                "https://chatgpt.com.example.org/c/abc","https://chatgpt.com/c/../x","https://chatgpt.com/%73hare/abc","https://chatgpt.com/auth/login"))
             assertFalse(AutoFolders.normalChat(url));
+    }
+
+    @Test public void privateWorkspaceRoutesAndRichQueryStrings() {
+        assertTrue(AutoFolders.normalChat("https://chatgpt.com/workspace/abc/thread/23.5?view=work"));
+        assertTrue(AutoFolders.normalChat("https://chatgpt.com/g/project/c/id:1?view[]=chat#my chat"));
+        assertFalse(AutoFolders.normalChat("https://chatgpt.com/g/project/share/abc"));
+        assertFalse(AutoFolders.normalChat("https://chatgpt.com/workspace/../auth"));
+        assertFalse(AutoFolders.normalChat("https://chatgpt.com@other.example/chat"));
     }
 
     @Test public void chatIdentityIgnoresOnlyIncidentalAddressChanges() {

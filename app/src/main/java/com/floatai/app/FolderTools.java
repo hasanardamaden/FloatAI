@@ -98,7 +98,7 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
 
     private boolean available() {
         return FolderAccess.enabled(ui) && web.isShown() && web.isAttachedToWindow()
-                && Site.forUrl(web.getUrl()) == Site.get(Site.CHATGPT);
+                && AutoFolders.normalChat(web.getUrl());
     }
 
     private boolean live() {

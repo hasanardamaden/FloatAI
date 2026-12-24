@@ -7,6 +7,17 @@ package com.floatai.app;
 final class ChatGpt {
     private ChatGpt() {}
 
+    private static final String CHAT_PAGE = """
+            function privatePage() {
+                if (window !== window.top || location.origin !== 'https://chatgpt.com') return false;
+                try {
+                    const path = decodeURIComponent(location.pathname);
+                    return !path.includes('//') && !path.includes('\\\\') &&
+                        !path.split('/').some(s => /^(?:[.]|[.][.]|share|shared|auth|login|logout|signup|oauth|signin|backend-api|api|settings)$/i.test(s));
+                } catch (_) { return false; }
+            }
+            """;
+
     private static final String STOP = """
             function running() {
                 return Array.from(document.querySelectorAll('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Yanıt oluşturmayı durdur"]'))
@@ -37,8 +48,8 @@ final class ChatGpt {
     // one tool block. Ordinary answers and the rest of the conversation never leave the WebView.
     static final String TASK_STATUS = """
             function(key, linked, pairing, recover) {
-                if (window !== window.top || location.origin !== 'https://chatgpt.com' ||
-                    !/^[/](?:c[/][A-Za-z0-9_-]+[/]?)?$/.test(location.pathname)) return 'changed';
+            """ + CHAT_PAGE + """
+                if (!privatePage()) return 'changed';
                 if (document.visibilityState !== 'visible') return recover ? 'loading' : 'changed';
                 let task = window.__floatTask;
                 // Reloads lose JS state. Only native foreground polling can recover, and
@@ -87,9 +98,39 @@ final class ChatGpt {
                 if (!node.getClientRects().length) return 'wait';
                 const body = node.innerText.trim();
                 if (!body) return 'wait';
-                if (!body.startsWith('FILES ')) return 'done';
-                if (body.length > 8192 || !body.startsWith('FILES ' + key + '\\n')) return 'invalid';
-                return body;
+                if (body.length > 8192) return 'done';
+                const lines = body.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+                const header = /^FILES(?:\\s|$)/i.test(lines[0]);
+                if (header && lines.shift().toLowerCase() !== 'files ' + key) return 'invalid';
+                // A headerless request must be a complete standalone file command in an
+                // explicitly connected chat. Never extract snippets from explanatory text.
+                if (!header) {
+                    if (!linked || !/^(LIST|READ|MOVE|COPY|CREATE|RENAME)\\b/i.test(lines[0])) return 'done';
+                    if (blocks.length) {
+                        const outside = last.cloneNode(true);
+                        outside.querySelectorAll('pre,button,[role="button"],[aria-hidden="true"]').forEach(n => n.remove());
+                        if (outside.textContent.trim()) return 'done';
+                    }
+                }
+                const commands = [];
+                for (const line of lines) {
+                    const match = /^(LIST|READ|CREATE|MOVE|COPY|RENAME)(?:\\s+(.*))?$/i.exec(line);
+                    if (!match) return header ? 'invalid' : 'done';
+                    const op = match[1].toUpperCase();
+                    let args = match[2] || '';
+                    if (op === 'LIST') {
+                        const parts = /^(ALL|D[1-9][0-9]*)(?:\\s+(.*))?$/i.exec(args || 'ALL');
+                        if (!parts) return 'done';
+                        const rest = parts[2] || '';
+                        args = parts[1].toUpperCase() + ' ' + (/^[0-9]+( |$)/.test(rest) ? rest : '0' + (rest ? ' '+rest : ''));
+                    } else if (op === 'READ') {
+                        const parts = /^(F[1-9][0-9]*)(?:\\s+([1-9][0-9]*))?$/i.exec(args);
+                        if (!parts) return 'done';
+                        args = parts[1].toUpperCase() + ' ' + (parts[2] || '1');
+                    } else if (!/^[FN][1-9][0-9]* .+/.test(args)) return 'done';
+                    commands.push(op + ' ' + args);
+                }
+                return commands.length ? 'FILES ' + key + '\\n' + commands.join('\\n') : 'done';
             }
             """;
 
@@ -121,12 +162,13 @@ final class ChatGpt {
                 const folder = typeof options.folderUrl === 'string';
                 const auto = folder && typeof options.taskKey === 'string';
                 if (!auto && !window.FloatAIChat) return false;
+            """ + CHAT_PAGE + """
                 function samePage() {
                     if (!auto) return location.href === options.folderUrl;
                     const expected = new URL(options.folderUrl);
                     const path = p => p.replace(/[/]$/, '');
                     return location.origin === expected.origin &&
-                        /^[/](?:c[/][A-Za-z0-9_-]+[/]?)?$/.test(location.pathname) &&
+                        privatePage() &&
                         path(location.pathname) === path(expected.pathname);
                 }
                 if (folder && (!samePage() || send !== auto || window !== window.top)) return false;

@@ -42,7 +42,7 @@ final class AutoFolders {
     private String url, sentKey, pending;
     private boolean closed, canNavigate, linked, idle, pairing;
     private String pasteText;
-    private int checks;
+    private int checks, manualChecks;
 
     AutoFolders(WebView web, Executor worker, List<String> selected, boolean pages, Listener listener) {
         this.web = web;
@@ -154,7 +154,7 @@ final class AutoFolders {
         pairing = linked && task.turns() == 1;
         sentKey = key;
         pending = null;
-        checks = 0;
+        checks = manualChecks = 0;
         canNavigate = task.turns() == 1 && "/".equals(java.net.URI.create(url).getPath());
         listener.status("Chat " + task.turns());
         web.evaluateJavascript(script, ok -> {
@@ -179,6 +179,7 @@ final class AutoFolders {
             case "hidden" -> "Keep ChatGPT visible in Float AI.";
             case "noeditor" -> "Float AI couldn't identify the ChatGPT editor in this layout.";
             case "notext", "nosend", "checksend" -> "Couldn't confirm delivery. Check the chat and draft before trying again.";
+            case "changed" -> "The page or editor changed during the request. Check the chat and your draft.";
             case "pagecheck" -> "Couldn't verify the page upload. Check attachments in the draft.";
             default -> "ChatGPT didn't accept the connection or this page changed. Check the chat before retrying.";
         };
@@ -209,6 +210,15 @@ final class AutoFolders {
 
     private void poll() {
         inspect(state -> {
+            if ("manual".equals(state)) {
+                if (manualChecks == 0) listener.status("Check chat");
+                if (manualChecks++ == 2) android.widget.Toast.makeText(app,
+                        "If the FloatAI message is still a draft, review it and tap Send once. If sent, wait.",
+                        android.widget.Toast.LENGTH_LONG).show();
+                pending = null;
+                main.postDelayed(this::poll, 1500);
+                return;
+            }
             if ("wait".equals(state)) {
                 pending = null;
                 main.postDelayed(this::poll, ++checks < 8 ? 1300 : 2400);

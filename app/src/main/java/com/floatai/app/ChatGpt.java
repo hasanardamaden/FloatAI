@@ -42,6 +42,13 @@ final class ChatGpt {
                 const task = window.__floatTask;
                 if (!task || task.key !== key) return 'changed';
             """ + STOP + """
+                if (task.state === 'manual') {
+                    const users = document.querySelectorAll('[data-message-author-role="user"]');
+                    const user = users[users.length - 1];
+                    if (!user || !user.innerText.split('\\n').some(line => line.trim() === 'FloatAI ' + key))
+                        return 'manual';
+                    task.state = 'sent';
+                }
                 if (task.state !== 'sent') return task.state;
                 if (running()) return 'wait';
                 const messages = document.querySelectorAll('[data-message-author-role]');
@@ -135,7 +142,22 @@ final class ChatGpt {
                     shown('[data-testid="composer"] [contenteditable="true"][role="textbox"],#thread-bottom .ProseMirror[contenteditable="true"],form .ProseMirror[contenteditable="true"],[data-testid="composer"] textarea');
                 const read = e => clean(e.tagName === 'TEXTAREA' ? e.value : e.innerText);
                 const visible = () => document.visibilityState === 'visible';
-                const submit = () => shown('button[data-testid="send-button"],button#composer-submit-button:not([data-testid="voice-mode-button"]):not([aria-label*="voice" i]):not([data-testid="stop-button"])[aria-label*="send" i],button[aria-label="Send prompt"],button[aria-label="İstem gönder"]');
+                function submit(e) {
+                    const root = e.closest('form,[data-testid="composer"],#thread-bottom') || e.parentElement;
+                    const matches = [];
+                    for (const button of root.querySelectorAll('button')) {
+                        if (!button.getClientRects().length || button.closest('[inert],[aria-hidden="true"]') ||
+                            getComputedStyle(button).visibility !== 'visible') continue;
+                        const label = clean(button.getAttribute('aria-label') || button.title || button.innerText);
+                        const test = button.dataset.testid || '';
+                        if (/voice|audio|dictat|microphone|stop|sesli|durdur/i.test(test+' '+label)) continue;
+                        if (/^(send-button|send-message-button|composer-send-button)$/.test(test) ||
+                            /^(send( message| prompt)?|gönder|mesaj gönder|mesajı gönder|istem gönder)$/i.test(label) ||
+                            (button.id === 'composer-submit-button' && button.getAttribute('type') === 'submit' && !label && !test))
+                            matches.push(button);
+                    }
+                    return matches.length === 1 ? matches[0] : null;
+                }
                 const scope = e => e.closest('form,[data-testid="composer"],#thread-bottom') || e.parentElement;
                 function previews(e) {
                     const root = scope(e);
@@ -145,6 +167,19 @@ final class ChatGpt {
                         root.querySelectorAll('[data-testid="file-thumbnail"],[data-testid="attachment-preview"]').length,
                         root.querySelectorAll('img[src^="blob:"],img[src^="data:image/png"],img[src^="data:image/jpeg"],img[src*="/backend-api/files/"],img[src*=".oaiusercontent.com/"]').length
                     );
+                }
+                // Avoid requesting the IME for automatic insertion. Restore the user's keyboard
+                // mode synchronously, even if the editor is replaced or insertion fails.
+                function focusEditor(e) {
+                    if (!auto) { e.focus(); return; }
+                    const mode = e.getAttribute('inputmode');
+                    try {
+                        e.setAttribute('inputmode', 'none');
+                        e.focus({preventScroll:true});
+                    } finally {
+                        if (mode === null) e.removeAttribute('inputmode');
+                        else e.setAttribute('inputmode', mode);
+                    }
                 }
                 function attach(e) {
                     const data = new DataTransfer();
@@ -159,12 +194,12 @@ final class ChatGpt {
                         input.files = data.files;
                         input.dispatchEvent(new Event('change', {bubbles: true}));
                     } else {
-                        e.focus();
+                        focusEditor(e);
                         e.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
                     }
                 }
                 function type(e) {
-                    e.focus();
+                    focusEditor(e);
                     if (e.tagName === 'TEXTAREA') {
                         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
                         setter.call(e, e.value + text);
@@ -219,8 +254,14 @@ final class ChatGpt {
                     if (interrupted() || !e.isConnected || location.pathname !== path || (folder && (!visible() || location.href !== options.folderUrl))) return 'changed';
                     if (text) {
                         if ((send || folder) && read(e)) return 'draft';
+                        if (auto) task.inserting = true;
                         type(e);
                         await delay(450);
+                        // A viewport resize can briefly unmount the editor. Never type twice.
+                        for (let n = 0; auto && !editor() && n < 8; n++) {
+                            if (interrupted()) return 'changed';
+                            await delay(150);
+                        }
                         if (!editor() || !read(editor()).includes(clean(text))) return 'notext';
                     }
                     if (!send) return text ? 'ready' : 'attached';
@@ -231,9 +272,11 @@ final class ChatGpt {
                         if (interrupted() || Date.now() - start >= 110000 || location.pathname !== path || running()) return 'changed';
                         if (!e || !visible()) continue;
                         if (read(e) !== clean(text) || previews(e) !== target) return 'changed';
-                        const button = submit();
+                        const button = submit(e);
+                        if (auto && !button && i >= 10) return 'nosend';
                         if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true' ||
                             scope(e).querySelector('[role="progressbar"],[aria-busy="true"]')) continue;
+                        if (auto) task.clicked = true;
                         button.click();
                         for (let k = 0; k < 40; k++) {
                             await delay(250);
@@ -255,6 +298,22 @@ final class ChatGpt {
                 }
                 run().catch(() => 'unknown').then(result => {
                     window.__floatBusy = 0;
+                    if (auto && task === window.__floatTask &&
+                            ['changed','notext','checksend','nosend'].includes(result)) {
+                        // A manual send or a keyboard transition can race the Send check.
+                        // Only observe the current keyed turn, never click or type again.
+                        const users = document.querySelectorAll('[data-message-author-role="user"]');
+                        const lastUser = users[users.length - 1];
+                        const marker = 'FloatAI ' + task.key;
+                        const field = editor();
+                        if (lastUser && lastUser.innerText.split('\\n').some(line => line.trim() === marker))
+                            result = 'sent';
+                        // On manual Send the editor can clear long before the user bubble mounts.
+                        // Wait for the keyed user message without touching the editor again.
+                        else if (task.clicked || (task.inserting && (!field || !read(field) ||
+                                read(field).startsWith(marker) || running()))) result = 'manual';
+                        else if (result === 'changed' && field && read(field)) result = 'draft';
+                    }
                     report(result);
                 });
                 return true;

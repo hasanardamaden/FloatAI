@@ -224,5 +224,90 @@ with sync_playwright() as p:
     append('assistant',listing)
     assert connected()==listing
     print('PASS manual connection and chat command',flush=True)
+    setup()
+    page.evaluate("""()=>{
+        const e=document.querySelector('#prompt-textarea');
+        e.setAttribute('inputmode','text');
+        e.onfocus=()=>window.modeAtFocus=e.inputMode;
+        e.oninput=()=>{
+            const newEditor=e.cloneNode(true);
+            e.remove();
+            window.dispatchEvent(new Event('resize'));
+            setTimeout(()=>document.querySelector('form').prepend(newEditor),620);
+        };
+    }""")
+    assert auto()
+    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
+    assert page.evaluate("modeAtFocus==='none' && document.querySelector('#prompt-textarea').inputMode==='text' && clicks===1")
+    print('PASS editor replacement on resize, keyboard mode restored, single send',flush=True)
+    setup(action='none')
+    assert auto()
+    page.wait_for_function("window.__floatTask.state==='manual'",timeout=5500)
+    assert connected()=='manual'
+    append('user','FloatAI abcdef123456')
+    append('assistant','Tablet connected')
+    assert connected()=='manual'
+    append('user','FloatAI '+key+'\nConnect')
+    append('assistant','Tablet connected')
+    assert connected()=='done'
+    append('user','List my files')
+    append('assistant',listing)
+    assert connected()==listing and page.evaluate('clicks')==1
+    print('PASS delayed message confirmation, wrong key rejected, no retry',flush=True)
+    setup()
+    page.evaluate("""()=>{
+        const editor=document.querySelector('#prompt-textarea');
+        editor.oninput=e=>{
+            editor.oninput=null;
+            setTimeout(()=>{
+            const u=document.createElement('div');
+            u.dataset.messageAuthorRole='user';
+            u.style.whiteSpace='pre-wrap';
+            u.innerText=e.target.innerText;
+            document.body.appendChild(u);
+            editor.innerText='';
+            }, 1);
+        };
+    }""")
+    assert auto()
+    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
+    append('assistant','Tablet connected')
+    assert connected()=='done' and page.evaluate('clicks')==0
+    print('PASS manual send racing automatic confirmation',flush=True)
+    setup()
+    page.evaluate("""()=>{
+        const button=document.querySelector('button');
+        button.removeAttribute('data-testid');
+        button.setAttribute('aria-label','Send message');
+        window.outside=0;
+        const other=button.cloneNode(true);
+        other.onclick=()=>window.outside++;
+        document.body.prepend(other);
+    }""")
+    assert auto()
+    page.wait_for_function("window.__floatTask.state!=='wait'", timeout=5500)
+    assert page.evaluate("clicks===1 && outside===0 && window.__floatTask.state==='sent'")
+    print('PASS composer Send message control, unrelated button ignored',flush=True)
+    setup()
+    page.evaluate("""()=>{
+        const b=document.querySelector('button');
+        b.id='composer-submit-button';
+        b.dataset.testid='voice-mode-button';
+        b.setAttribute('aria-label','Start voice mode');
+    }""")
+    assert auto()
+    page.wait_for_function("document.querySelector('#prompt-textarea').innerText.startsWith('FloatAI')")
+    page.wait_for_timeout(90)
+    # Manual send clears the draft before ChatGPT renders the matching user message.
+    page.evaluate("document.querySelector('#prompt-textarea').innerText=''")
+    page.wait_for_function("!window.__floatBusy",timeout=4500)
+    assert connected()=='manual',connected()
+    append('user','FloatAI '+key+'\nConnect')
+    append('assistant','Tablet connected')
+    assert connected()=='done'
+    append('user','What is in forprompt?')
+    append('assistant',listing)
+    assert connected()==listing and page.evaluate("clicks===0")
+    print('PASS late user bubble after manual Send, no duplicate clicks or voice activation',flush=True)
     assert not errors,errors
     browser.close()

@@ -19,7 +19,7 @@ Puts the Gemini, Claude and ChatGPT websites, signed in with **your own accounts
 - Pick the model in the site's own model menu.
 - E-ink tweaks: animations and transitions are turned off, the page stays in light mode, and the window is black and white.
 
-## ChatGPT folders (3.19)
+## ChatGPT folders (3.20)
 
 ### Connect this chat
 
@@ -27,11 +27,13 @@ Enable **Settings → ChatGPT folders**, add a local folder, then open ChatGPT i
 
 Float AI watches this open conversation for a limited set of file requests carrying the current connection key. Names, relative paths and permitted pages can be sent automatically. Review any changes in the tablet dialog. Stop, switching chats, hiding the window, five minutes, or an edit proposal ends the connection. The same page and turn limits below apply. There is no remote access when the chat is closed.
 
+If the toolbar says **Stop · Check chat**, check whether the FloatAI message is already in the conversation. If it is still in the editor, review it and tap Send once. Float AI waits for the matching message without resending it.
+
 If **Connect manually** appears, save any draft first. **Copy message** places the outgoing text on the system clipboard. Paste it and send it in the same chat. This fallback supports text only. Image and PDF delivery still require a compatible ChatGPT editor. The assistant may reply in ordinary prose if it does not recognize the command format.
 
 ### Automatic task
 
-1. In **Settings · 3.19 → ChatGPT folders**, enable folder commands and add local folders. A saved folder includes its subfolders.
+1. In **Settings · 3.20 → ChatGPT folders**, enable folder commands and add local folders. A saved folder includes its subfolders.
 2. Open a normal ChatGPT conversation with an empty message box in Float AI. Tap **Folders → Automatic task**, type a question or instruction, and check the folders this task can use.
 3. **Start and send** shares the question, folder names and matching relative paths with chatgpt.com. The page option starts checked. Uncheck it for names only. When checked, ChatGPT can also request pages from listed files without another confirmation. Choose only folders whose content you’re comfortable sharing.
 4. Stay in the same window. Float AI sends requested results automatically. Tap **Stop** on the toolbar to stop further requests. A chat change, hidden window, interrupted send or timeout can also end the task. Check the draft and chat before retrying. Anything already sent or attached may remain on the website.
@@ -65,7 +67,7 @@ Folder commands start **off**. It works in the ChatGPT tab in Float AI, both ful
 
 ## Install
 
-1. On the tablet, download `FloatAI-3.19.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
+1. On the tablet, download `FloatAI-3.20.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
 2. Open Float AI and sign in on the website you want. ChatGPT starts at the left of the toolbar. For Claude, tap **Claude** in the window's toolbar and sign in there with your email (a code is sent to you; Google sign-in may not work inside the app).
 3. Tap **Open overlay permission** and turn it on.
 4. Tap **START**. When Android asks to share the screen, choose **Entire screen** (with Capture Core installed, Capture Core asks instead, once).

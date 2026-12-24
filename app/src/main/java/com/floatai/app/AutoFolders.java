@@ -42,7 +42,7 @@ final class AutoFolders {
     private String url, sentKey, pending;
     private boolean closed, canNavigate, linked, idle, pairing;
     private String pasteText;
-    private int checks, manualChecks;
+    private int checks, manualChecks, loadingChecks;
 
     AutoFolders(WebView web, Executor worker, List<String> selected, boolean pages, Listener listener) {
         this.web = web;
@@ -64,6 +64,19 @@ final class AutoFolders {
             String path = java.net.URI.create(url).getRawPath();
             return "/".equals(path) || path.matches("/c/[A-Za-z0-9_-]+/?");
         } catch (IllegalArgumentException e) { return false; }
+    }
+
+    // ChatGPT changes query parameters, fragments and sometimes the trailing slash
+    // while opening a conversation. Only the path identifies the chat on this origin.
+    static String chatPath(String address) {
+        if (!normalChat(address)) return null;
+        String path = java.net.URI.create(address).getRawPath();
+        return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length()-1) : path;
+    }
+
+    static boolean sameChat(String expected, String here) {
+        String path = chatPath(expected);
+        return path != null && path.equals(chatPath(here));
     }
 
     void start(String question) {
@@ -154,7 +167,7 @@ final class AutoFolders {
         pairing = linked && task.turns() == 1;
         sentKey = key;
         pending = null;
-        checks = manualChecks = 0;
+        checks = manualChecks = loadingChecks = 0;
         canNavigate = task.turns() == 1 && "/".equals(java.net.URI.create(url).getPath());
         listener.status("Chat " + task.turns());
         web.evaluateJavascript(script, ok -> {
@@ -195,21 +208,43 @@ final class AutoFolders {
 
     private interface State { void got(String state); }
 
+    // During a WebView document swap there may briefly be no URL. Only polling
+    // may wait here. Delivery and edits still require a fully verified page.
+    private boolean swapping() {
+        String here = web.getUrl();
+        return here == null || here.isEmpty() || "about:blank".equals(here);
+    }
+
     private void inspect(State callback) {
+        if (closed) return;
+        if (swapping()) { callback.got("loading"); return; }
         if (!live()) return;
-        web.evaluateJavascript("(" + ChatGpt.TASK_STATUS + ")(" + WebSetup.jsString(sentKey) + "," + linked + "," + pairing + ")", raw -> {
+        web.evaluateJavascript("(" + ChatGpt.TASK_STATUS + ")(" + WebSetup.jsString(sentKey) + "," + linked + "," + pairing + ",true)", raw -> {
+            if (closed) return;
+            if (swapping()) { callback.got("loading"); return; }
             if (!live()) return;
             String state;
             try {
                 Object result = new JSONTokener(raw == null ? "null" : raw).nextValue();
-                state = result instanceof String ? (String) result : "changed";
-            } catch (org.json.JSONException e) { state = "changed"; }
+                state = result instanceof String ? (String) result : "loading";
+            } catch (org.json.JSONException e) { state = "loading"; }
             callback.got(state);
         });
     }
 
     private void poll() {
         inspect(state -> {
+            if ("loading".equals(state)) {
+                pending = null;
+                if (++loadingChecks > 25) {
+                    end("The chat did not restore the matching FloatAI message. Reconnect in this conversation.", null);
+                    return;
+                }
+                if (loadingChecks == 1) { idle = false; listener.status("Waiting"); }
+                main.postDelayed(this::poll, 1200);
+                return;
+            }
+            loadingChecks = 0;
             if ("manual".equals(state)) {
                 if (manualChecks == 0) listener.status("Check chat");
                 if (manualChecks++ == 2) android.widget.Toast.makeText(app,
@@ -230,6 +265,7 @@ final class AutoFolders {
             }
             if (linked && "done".equals(state)) {
                 pending = null;
+                if (!"/".equals(chatPath(url))) canNavigate = false;
                 if (!idle) listener.status("Connected");
                 idle = true;
                 main.postDelayed(this::poll, 2400);
@@ -252,19 +288,30 @@ final class AutoFolders {
     private boolean live() {
         if (closed) return false;
         String here = web.getUrl();
-        if (!FolderAccess.enabled(app) || !web.isShown() || !web.isAttachedToWindow()
-                || SystemClock.elapsedRealtime() >= deadline || !normalChat(here)) {
-            end(INTERRUPTED, null);
+        if (!FolderAccess.enabled(app)) {
+            end("Folder commands were turned off.", null);
             return false;
         }
-        if (!url.equals(here)) {
-            if (!canNavigate || !java.net.URI.create(here).getPath().startsWith("/c/")) {
-                end(INTERRUPTED, null);
+        if (!web.isShown() || !web.isAttachedToWindow()) {
+            end("The ChatGPT window was hidden.", null);
+            return false;
+        }
+        if (SystemClock.elapsedRealtime() >= deadline) {
+            end("The five-minute connection expired.", null);
+            return false;
+        }
+        if (!normalChat(here)) {
+            end("The window left a supported ChatGPT conversation.", null);
+            return false;
+        }
+        if (!sameChat(url, here)) {
+            // A new chat can receive an intermediate address before its first reply.
+            // Never send file results until TASK_STATUS verifies the keyed turn.
+            if (!canNavigate) {
+                end("The conversation changed. Reconnect in the chat you want to use.", null);
                 return false;
             }
-            // The same document and its task marker must survive the new conversation transition.
             url = here;
-            canNavigate = false;
         }
         return true;
     }

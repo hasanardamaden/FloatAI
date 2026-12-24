@@ -309,5 +309,32 @@ with sync_playwright() as p:
     append('assistant',listing)
     assert connected()==listing and page.evaluate("clicks===0")
     print('PASS late user bubble after manual Send, no duplicate clicks or voice activation',flush=True)
+    def recovering():
+        return page.evaluate(task+'('+json.dumps(key)+',true,true,true)')
+    setup(url="https://chatgpt.com/?model=x")
+    assert auto(path='https://chatgpt.com/')
+    page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
+    page.evaluate("history.replaceState({},'', '/c/abc?model=x')")
+    assert recovering()=='wait'
+    page.evaluate("history.replaceState({},'', '/c/abc/#latest')")
+    assert recovering()=='wait' and page.evaluate("clicks===1")
+    setup(url="https://chatgpt.com/c/abc")
+    assert recovering()=='loading'
+    append('user','FloatAI abcdef123456')
+    append('assistant','Tablet connected')
+    assert recovering()=='loading'
+    append('user','FloatAI '+key+'\nConnect')
+    assert recovering()=='wait'
+    append('assistant','Tablet connected')
+    assert recovering()=='done'
+    append('user','List files')
+    append('assistant',listing)
+    assert recovering()==listing and page.evaluate('clicks')==0
+    page.evaluate('window.__floatTask=null')
+    assert recovering()=='changed'
+    setup(url="https://chatgpt.com/share/abc")
+    append('user','FloatAI '+key+'\nConnect')
+    assert recovering()=='changed'
+    print('PASS new chat address changes, reload before reply, keyed recovery, no resend or revival after Stop',flush=True)
     assert not errors,errors
     browser.close()

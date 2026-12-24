@@ -129,6 +129,16 @@ public class FileTaskTest {
             assertFalse(AutoFolders.normalChat(url));
     }
 
+    @Test public void chatIdentityIgnoresOnlyIncidentalAddressChanges() {
+        String chat = "https://chatgpt.com/c/abc?model=example";
+        assertTrue(AutoFolders.sameChat(chat,"https://chatgpt.com/c/abc/#latest"));
+        assertTrue(AutoFolders.sameChat("https://chatgpt.com/?model=a","https://chatgpt.com/"));
+        assertFalse(AutoFolders.sameChat(chat,"https://chatgpt.com/c/def"));
+        assertFalse(AutoFolders.sameChat(chat,"https://chatgpt.com/share/abc"));
+        assertFalse(AutoFolders.sameChat(chat,"https://example.com/c/abc"));
+        assertFalse(AutoFolders.sameChat(chat,null));
+    }
+
     @Test public void tenThousandNamesArePagedAndOnlyReturnedFilesCanBeRead() {
         List<StudyTree.Doc> docs = new ArrayList<>();
         for (int i = 0; i < 10000; ++i) docs.add(file(ROOT, "Lecture " + i + ".pdf"));

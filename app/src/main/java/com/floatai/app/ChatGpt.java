@@ -36,10 +36,21 @@ final class ChatGpt {
     // Only an explicit, visible file task polls this. Match the newest user turn before returning
     // one tool block. Ordinary answers and the rest of the conversation never leave the WebView.
     static final String TASK_STATUS = """
-            function(key, linked, pairing) {
+            function(key, linked, pairing, recover) {
                 if (window !== window.top || location.origin !== 'https://chatgpt.com' ||
-                    document.visibilityState !== 'visible') return 'changed';
-                const task = window.__floatTask;
+                    !/^[/](?:c[/][A-Za-z0-9_-]+[/]?)?$/.test(location.pathname)) return 'changed';
+                if (document.visibilityState !== 'visible') return recover ? 'loading' : 'changed';
+                let task = window.__floatTask;
+                // Reloads lose JS state. Only native foreground polling can recover, and
+                // only from this turn's exact marker on the latest user message.
+                if (recover && typeof task === 'undefined') {
+                    const users = document.querySelectorAll('[data-message-author-role="user"]');
+                    const user = users[users.length-1];
+                    if (!user || !user.getClientRects().length || user.closest('[inert],[aria-hidden="true"]') ||
+                        !user.innerText.split('\\n').some(line => line.trim() === 'FloatAI ' + key)) return 'loading';
+                    task = {key, state:'sent'};
+                    window.__floatTask = task;
+                }
                 if (!task || task.key !== key) return 'changed';
             """ + STOP + """
                 if (task.state === 'manual') {
@@ -110,7 +121,15 @@ final class ChatGpt {
                 const folder = typeof options.folderUrl === 'string';
                 const auto = folder && typeof options.taskKey === 'string';
                 if (!auto && !window.FloatAIChat) return false;
-                if (folder && (location.href !== options.folderUrl || send !== auto || window !== window.top)) return false;
+                function samePage() {
+                    if (!auto) return location.href === options.folderUrl;
+                    const expected = new URL(options.folderUrl);
+                    const path = p => p.replace(/[/]$/, '');
+                    return location.origin === expected.origin &&
+                        /^[/](?:c[/][A-Za-z0-9_-]+[/]?)?$/.test(location.pathname) &&
+                        path(location.pathname) === path(expected.pathname);
+                }
+                if (folder && (!samePage() || send !== auto || window !== window.top)) return false;
                 if (auto && (!/^[0-9a-f]{12}$/.test(options.taskKey) ||
                     !text || !text.startsWith('FloatAI ' + options.taskKey))) return false;
                 const slot = '__floatJob_' + options.slot;
@@ -125,7 +144,7 @@ final class ChatGpt {
                 window.__floatBusy = id;
                 if (auto) window.__floatTask = task;
                 const interrupted = () => auto && (window.__floatTask !== task ||
-                    document.visibilityState !== 'visible' || location.href !== options.folderUrl);
+                    document.visibilityState !== 'visible' || !samePage());
             """ + STOP + """
                 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
                 const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
@@ -226,7 +245,7 @@ final class ChatGpt {
                     while (Date.now() - start < 45000) {
                         e = editor();
                         if (folder) {
-                            if (!e || !visible() || location.href !== options.folderUrl)
+                            if (!e || !visible() || !samePage())
                                 return 'changed';
                             break;
                         }
@@ -251,7 +270,7 @@ final class ChatGpt {
                         }
                         if (!e || previews(e) < target) return folder ? 'pagecheck' : 'unknown';
                     }
-                    if (interrupted() || !e.isConnected || location.pathname !== path || (folder && (!visible() || location.href !== options.folderUrl))) return 'changed';
+                    if (interrupted() || !e.isConnected || (!auto && location.pathname !== path) || (folder && (!visible() || !samePage()))) return 'changed';
                     if (text) {
                         if ((send || folder) && read(e)) return 'draft';
                         if (auto) task.inserting = true;
@@ -269,7 +288,7 @@ final class ChatGpt {
                         await delay(350);
                         e = editor();
                         // A BOOX freeze may suspend the timer far beyond the job's lifetime.
-                        if (interrupted() || Date.now() - start >= 110000 || location.pathname !== path || running()) return 'changed';
+                        if (interrupted() || Date.now() - start >= 110000 || (!auto && location.pathname !== path) || running()) return 'changed';
                         if (!e || !visible()) continue;
                         if (read(e) !== clean(text) || previews(e) !== target) return 'changed';
                         const button = submit(e);

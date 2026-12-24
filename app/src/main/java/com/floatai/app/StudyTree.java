@@ -51,9 +51,14 @@ final class StudyTree {
     final String root;
     private final Context app;
     private final ContentResolver resolver;
-    final CancellationSignal stop = new CancellationSignal();
+    final CancellationSignal stop;
 
     StudyTree(Context ctx, String selected) {
+        this(ctx, selected, new CancellationSignal());
+    }
+
+    StudyTree(Context ctx, String selected, CancellationSignal signal) {
+        stop = signal;
         app = ctx.getApplicationContext();
         resolver = app.getContentResolver();
         tree = Uri.parse(selected);
@@ -68,11 +73,14 @@ final class StudyTree {
         }
     }
 
-    private Uri uri(String id) {
+    Uri uri(String id) {
+        if (!id.equals(root) && (!id.startsWith(root + "/") || !FolderRules.validRoot(id)))
+            throw new SecurityException("Outside selected folder.");
         return DocumentsContract.buildDocumentUriUsingTree(tree, id);
     }
 
     private Cursor children(String parent) throws IOException {
+        uri(parent);
         Uri list = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
         Cursor c = resolver.query(list, COLUMNS, null, null, null, stop);
         if (c == null) throw new IOException("Folder unavailable.");
@@ -88,42 +96,61 @@ final class StudyTree {
 
     /** One projection per directory. Never open a document while listing it. */
     Catalog scan() throws IOException {
+        List<Doc> files = new ArrayList<>();
+        boolean partial = walk(new Budget(), files, null);
+        return Catalog.snapshot(root, files, partial);
+    }
+
+    /** One budget across all requested trees. No repeated queries to service LIST commands. */
+    static final class Budget {
+        final long deadline = SystemClock.elapsedRealtime() + 20000;
+        int rows, dirs, pathChars;
+        // Bound aggregate path storage too, for very deeply nested folders on low-RAM devices.
+        boolean expired() {
+            return SystemClock.elapsedRealtime() > deadline || rows >= MAX_ROWS || pathChars > 2_000_000;
+        }
+    }
+
+    boolean walk(Budget budget, List<Doc> files, List<String> directories) throws IOException {
         check(false);
         ArrayDeque<String> queue = new ArrayDeque<>();
         queue.add(root);
         Set<String> seen = new HashSet<>();
-        List<Doc> files = new ArrayList<>();
-        long deadline = SystemClock.elapsedRealtime() + 20000;
-        int count = 0, dirs = 1;
+        if (directories != null) directories.add(root);
+        budget.dirs++;
         boolean partial = false;
         outer: while (!queue.isEmpty()) {
             stop.throwIfCanceled();
-            if (SystemClock.elapsedRealtime() > deadline) { partial = true; break; }
+            if (budget.expired()) { partial = true; break; }
             String parent = queue.removeFirst();
             try (Cursor c = children(parent)) {
                 if (c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING)) partial = true;
                 while (c.moveToNext()) {
                     stop.throwIfCanceled();
-                    if (++count > MAX_ROWS || SystemClock.elapsedRealtime() > deadline) {
+                    if (budget.expired()) {
                         partial = true;
                         break outer;
                     }
+                    budget.rows++;
                     Doc d = row(c, parent);
                     if (d == null || !seen.add(d.id)) continue;
+                    budget.pathChars += d.id.length();
                     if (d.directory()) {
-                        if (++dirs <= MAX_DIRS) queue.addLast(d.id);
-                        else partial = true;
-                    } else if (FolderRules.supported(d.name)) files.add(d);
+                        if (++budget.dirs <= MAX_DIRS) {
+                            queue.addLast(d.id);
+                            if (directories != null) directories.add(d.id);
+                        } else partial = true;
+                    } else if (directories != null || FolderRules.supported(d.name)) files.add(d);
                 }
             } catch (IOException | SecurityException e) {
                 if (parent.equals(root)) throw new IOException("Can't list this folder. Select it again in Settings.");
                 partial = true;
             }
         }
-        return Catalog.snapshot(root, files, partial);
+        return partial;
     }
 
-    private Doc current(String id, String parent) throws IOException {
+    Doc current(String id, String parent) throws IOException {
         try (Cursor c = resolver.query(uri(id), COLUMNS, null, null, null, stop)) {
             if (c != null && c.moveToFirst()) {
                 Doc d = row(c, parent);
@@ -133,11 +160,21 @@ final class StudyTree {
         throw new IOException("File unavailable. Refresh the folder.");
     }
 
-    private void unchanged(Doc d) throws IOException {
+    void unchanged(Doc d) throws IOException {
         if (!FolderRules.child(root, d.parent(), d.id, d.name)
                 || !d.equals(current(d.id, d.parent()))) {
             throw new IOException("File changed. Refresh the folder.");
         }
+    }
+
+    void requireDestination(String id) throws IOException {
+        check(true);
+        try (Cursor c = resolver.query(uri(id), COLUMNS, null, null, null, stop)) {
+            if (c != null && c.moveToFirst() && id.equals(c.getString(0))
+                    && Document.MIME_TYPE_DIR.equals(c.getString(2))
+                    && (c.getInt(5) & Document.FLAG_DIR_SUPPORTS_CREATE) != 0) return;
+        }
+        throw new IOException("Destination missing or read only. Check the folder in Settings.");
     }
 
     ParcelFileDescriptor open(Doc d) throws IOException {
@@ -148,7 +185,7 @@ final class StudyTree {
         return fd;
     }
 
-    private Set<String> occupied(String parent) throws IOException {
+    Set<String> occupied(String parent) throws IOException {
         Set<String> names = new HashSet<>();
         try (Cursor c = children(parent)) {
             if (c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))

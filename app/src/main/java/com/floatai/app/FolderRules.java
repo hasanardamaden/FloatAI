@@ -33,7 +33,7 @@ final class FolderRules {
                 && validRoot(parent) && safePart(name) && id.equals(parent + "/" + name);
     }
 
-    private static boolean safePart(String name) {
+    static boolean safePart(String name) {
         return name != null && !name.isEmpty() && !name.startsWith(".") && !name.endsWith(".")
                 && name.equals(name.trim()) && !UNSAFE.matcher(name).find();
     }
@@ -45,7 +45,7 @@ final class FolderRules {
 
     static boolean supported(String name) {
         switch (extension(name).toLowerCase(Locale.ROOT)) {
-            case ".pdf": case ".txt": case ".md": case ".jpeg": case ".jpg": case ".png": case ".webp":
+            case ".pdf": case ".txt": case ".md": case ".csv": case ".log": case ".tsv": case ".jpeg": case ".jpg": case ".png": case ".webp":
                 return true;
             default: return false;
         }
@@ -62,12 +62,18 @@ final class FolderRules {
 
     static void reserve(Set<String> occupied, String proposed) throws java.io.IOException {
         if (!occupied.add(key(proposed)))
-            throw new java.io.IOException("Name already used in this folder. Nothing renamed.\n" + proposed);
+            throw new java.io.IOException("Name already used in this folder.\n" + proposed);
     }
 
     static void checkName(String old, String next) {
+        if (!supported(old)) throw invalid();
+        checkFileName(old, next);
+    }
+
+    // A file organization task may move or copy any visible regular file. Never change its type.
+    static void checkFileName(String old, String next) {
         String ext = extension(old);
-        if (!supported(old) || !safePart(next) || !next.endsWith(ext)
+        if (!safePart(old) || !safePart(next) || !extension(next).equals(ext)
                 || !safePart(next.substring(0, next.length() - ext.length()))
                 || next.getBytes(StandardCharsets.UTF_8).length > 255 || key(old).equals(key(next))) {
             throw new IllegalArgumentException("Use a different plain filename with the original " + ext + " extension.");

@@ -31,6 +31,40 @@ final class ChatGpt {
             })()
             """;
 
+    // Only an explicit, visible file task polls this. Match the newest user turn before returning
+    // one tool block. Ordinary answers and the rest of the conversation never leave the WebView.
+    static final String TASK_STATUS = """
+            function(key) {
+                if (window !== window.top || location.origin !== 'https://chatgpt.com' ||
+                    document.visibilityState !== 'visible') return 'changed';
+                const task = window.__floatTask;
+                if (!task || task.key !== key) return 'changed';
+            """ + STOP + """
+                if (task.state !== 'sent') return task.state;
+                if (running()) return 'wait';
+                const messages = document.querySelectorAll('[data-message-author-role]');
+                const last = messages[messages.length-1];
+                if (!last || last.dataset.messageAuthorRole !== 'assistant' || !last.getClientRects().length ||
+                    last.closest('[inert],[aria-hidden="true"],[data-is-streaming="true"]') ||
+                    last.matches('.result-streaming') || last.querySelector('.result-streaming,[data-is-streaming="true"]'))
+                    return 'wait';
+                let u = messages.length - 2;
+                while (u >= 0 && messages[u].dataset.messageAuthorRole !== 'user') u--;
+                // A picture chip may precede the actual message in the same author container.
+                if (u < 0 || !messages[u].innerText.split('\\n').some(line => line.trim() === 'FloatAI ' + key))
+                    return 'wait';
+                const blocks = last.querySelectorAll('pre code');
+                if (blocks.length > 1) return 'done';
+                const node = blocks.length === 1 ? blocks[0] : last;
+                if (!node.getClientRects().length) return 'wait';
+                const body = node.innerText.trim();
+                if (!body) return 'wait';
+                if (!body.startsWith('FILES ')) return 'done';
+                if (body.length > 8192 || !body.startsWith('FILES ' + key + '\\n')) return 'invalid';
+                return body;
+            }
+            """;
+
     static final String WATCH = """
             (function() {
                 if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat || window.__floatStatus) return;
@@ -57,13 +91,23 @@ final class ChatGpt {
             function(unused, id, files, text, send, options) {
                 if (location.origin !== 'https://chatgpt.com' || !window.FloatAIChat) return false;
                 const folder = typeof options.folderUrl === 'string';
-                if (folder && (location.href !== options.folderUrl || send || window !== window.top)) return false;
+                const auto = folder && typeof options.taskKey === 'string';
+                if (folder && (location.href !== options.folderUrl || send !== auto || window !== window.top)) return false;
+                if (auto && (!/^[0-9a-f]{12}$/.test(options.taskKey) ||
+                    !text || !text.startsWith('FloatAI ' + options.taskKey))) return false;
                 const slot = '__floatJob_' + options.slot;
                 if (window[slot] === id) return true;
                 window[slot] = id;
-                const report = result => FloatAIChat.postMessage(options.cb + ':' + result);
+                const task = auto ? {key: options.taskKey, state:'wait'} : null;
+                const report = result => {
+                    if (auto) task.state = result;
+                    else FloatAIChat.postMessage(options.cb + ':' + result);
+                };
                 if (window.__floatBusy) { report('busy'); return !folder; }
                 window.__floatBusy = id;
+                if (auto) window.__floatTask = task;
+                const interrupted = () => auto && (window.__floatTask !== task ||
+                    document.visibilityState !== 'visible' || location.href !== options.folderUrl);
             """ + STOP + """
                 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
                 const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
@@ -153,12 +197,13 @@ final class ChatGpt {
                         attach(e);
                         for (let i = 0; i < 60; i++) {
                             await delay(300);
+                            if (interrupted()) return 'changed';
                             e = editor();
                             if (e && previews(e) >= target) break;
                         }
                         if (!e || previews(e) < target) return folder ? 'pagecheck' : 'unknown';
                     }
-                    if (!e.isConnected || location.pathname !== path || (folder && (!visible() || location.href !== options.folderUrl))) return 'changed';
+                    if (interrupted() || !e.isConnected || location.pathname !== path || (folder && (!visible() || location.href !== options.folderUrl))) return 'changed';
                     if (text) {
                         if ((send || folder) && read(e)) return 'draft';
                         type(e);
@@ -170,7 +215,7 @@ final class ChatGpt {
                         await delay(350);
                         e = editor();
                         // A BOOX freeze may suspend the timer far beyond the job's lifetime.
-                        if (Date.now() - start >= 110000 || location.pathname !== path || running()) return 'changed';
+                        if (interrupted() || Date.now() - start >= 110000 || location.pathname !== path || running()) return 'changed';
                         if (!e || !visible()) continue;
                         if (read(e) !== clean(text) || previews(e) !== target) return 'changed';
                         const button = submit();
@@ -184,6 +229,12 @@ final class ChatGpt {
                                 return 'sent';
                             }
                             if (editor() && !read(editor()) && location.pathname !== path) return 'sent';
+                            if (auto) {
+                                if (window.__floatTask !== task) return 'changed';
+                                const users = document.querySelectorAll('[data-message-author-role="user"]');
+                                if (users.length && users[users.length - 1].innerText.trim().startsWith('FloatAI ' + task.key))
+                                    return 'sent';
+                            }
                         }
                         return 'checksend';
                     }

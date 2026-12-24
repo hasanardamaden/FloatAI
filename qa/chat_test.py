@@ -115,5 +115,76 @@ with sync_playwright() as p:
     setup(draft="My existing message")
     assert not draft() and page.evaluate("clicks===0 && !files.length")
     print("PASS folder preview never auto-sends or merges with another draft or chat",flush=True)
+    task = Path("qa/task.js").read_text()
+    key = '0123456789ab'
+    def auto(jobid=471, token=key, path='https://chatgpt.com/', files=None):
+        payload = 'FloatAI '+token+'\nA question about mathematics α, ӓ and Turkish Çalışma'
+        opts = dict(slot='files',cb='result',taskKey=token,folderUrl=path)
+        return page.evaluate(job+'({},'+str(jobid)+','+json.dumps(files or [])+','+json.dumps(payload)
+                            +',true,'+json.dumps(opts)+')')
+    def poll(token=key):
+        return page.evaluate(task+'('+json.dumps(token)+')')
+    def answer(token,reply):
+        page.wait_for_function("window.__floatTask.state==='sent'",timeout=4500)
+        assert poll(token)=='wait'
+        append("user","FloatAI "+token+"\nTask")
+        append("assistant",reply)
+        page.evaluate("""()=>{
+            document.querySelector('#prompt-textarea').innerText='';
+            document.querySelector('button').dataset.testid='send-button';
+        }""")
+    setup()
+    assert auto() and auto()
+    listing = "FILES "+key+"\nLIST ALL 0 notes"
+    answer(key,listing)
+    assert poll()==listing and page.evaluate('clicks')==1
+    path='https://chatgpt.com/c/new'
+    page.evaluate("history.pushState({}, '', '/c/new')")
+    assert poll()==listing
+    token2='100000aa0000'
+    assert auto(472,token2,path)
+    request="FILES "+token2+"\nREAD F3 1\nREAD F3 2"
+    answer(token2,request)
+    assert poll(token2)==request and poll(key)=='changed'
+    token3='1111aaaabbbb'
+    assert auto(473,token3,path,[['eA==','image/jpeg','doc-3-p1.jpg'],['eA==','image/jpeg','doc-3-p2.jpg']])
+    plan="FILES "+token3+"\nCREATE N1 D1 Uni\nCOPY F3 N1 Notes.pdf"
+    answer(token3,plan)
+    assert poll(token3)==plan
+    assert page.evaluate('clicks===3 && files.length===2 && !log.some(x=>x.startsWith("result:"))')
+    print("PASS foreground automatic LIST, READ, two attachments and one plan without repeated sends",flush=True)
+    setup()
+    assert auto()
+    answer(key,"The answer is in the notes.")
+    assert poll()=='done'
+    append('user','Other question')
+    append('assistant',listing)
+    assert poll()=='wait'
+    setup()
+    assert auto()
+    answer(key,"FILES abcdef123456\nREAD F3 1")
+    assert poll()=='invalid'
+    print('PASS ignores stale or unrelated turns, stops on ordinary answer',flush=True)
+    setup()
+    assert auto()
+    page.evaluate('window.__floatTask=null')
+    page.wait_for_function('!window.__floatBusy',timeout=5000)
+    assert page.evaluate('clicks===0') and poll()=='changed'
+    setup(draft='Preserve my draft')
+    assert not auto()
+    assert page.evaluate("document.querySelector('#prompt-textarea').innerText==='Preserve my draft'")
+    setup()
+    assert auto()
+    page.evaluate("document.querySelector('#prompt-textarea').innerText='Changed by user'")
+    page.wait_for_function('!window.__floatBusy',timeout=5000)
+    assert page.evaluate('clicks===0')
+    setup()
+    assert auto()
+    page.evaluate("history.pushState({}, '', '/c/another')")
+    page.wait_for_function('!window.__floatBusy',timeout=5000)
+    assert page.evaluate('clicks===0')
+    setup(url='https://auth.openai.com/')
+    assert not auto() and poll()=='changed'
+    print('PASS auto cancel, login page, draft, concurrent typing and navigation guards',flush=True)
     assert not errors,errors
     browser.close()

@@ -51,7 +51,10 @@ public class SettingsActivity extends Activity {
         View back = Toolbar.button(this, IconDrawable.BACK, "Back", false);
         back.setOnClickListener(v -> finish());
         bar.addView(back);
-        TextView title = text("Settings", 24, true);
+        String version = "";
+        try { version = "  ·  " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+        TextView title = text("Settings" + version, 24, true);
         title.setPadding(dp(14), 0, 0, 0);
         bar.addView(title);
         root.addView(bar);
@@ -73,9 +76,9 @@ public class SettingsActivity extends Activity {
         folders.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.BLACK));
         folders.setChecked(FolderAccess.enabled(this));
         root.addView(folders);
-        root.addView(text("Includes subfolders. In ChatGPT, tap Folders to choose files. "
-                + "Review pages before sharing and names before renaming. Switching off ends active sessions. "
-                + "Remove a folder to release its saved permission.", 15, false));
+        root.addView(text("In ChatGPT, tap Folders → Automatic task. Search includes subfolders. "
+                + "Each task can send matching names and, if you allow it, document pages. "
+                + "You approve changes first. Switching off stops tasks. Remove releases saved access.", 15, false));
         folderList = new LinearLayout(this);
         folderList.setOrientation(LinearLayout.VERTICAL);
         root.addView(folderList);

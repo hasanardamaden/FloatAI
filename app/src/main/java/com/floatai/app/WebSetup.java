@@ -202,15 +202,19 @@ public final class WebSetup {
      */
     static String jobJs(Site site, int id, java.util.List<String[]> files, String text, boolean send,
                         String slot, String cb, boolean wait) {
-        return jobJs(site, id, files, text, send, slot, cb, wait, null);
+        return jobJs(site, id, files, text, send, slot, cb, wait, null, null);
     }
 
     static String folderDraft(java.util.List<String[]> files, String text, String url) {
-        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, false, "compose", "result", false, url);
+        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, false, "compose", "result", false, url, null);
+    }
+
+    static String taskMessage(java.util.List<String[]> files, String text, String url, String key) {
+        return jobJs(Site.get(Site.CHATGPT), nextId(), files, text, true, "files", "result", false, url, key);
     }
 
     private static String jobJs(Site site, int id, java.util.List<String[]> files, String text, boolean send,
-                                String slot, String cb, boolean wait, String folderUrl) {
+                                String slot, String cb, boolean wait, String folderUrl, String taskKey) {
         StringBuilder arr = new StringBuilder("[");
         for (int i = 0; i < files.size(); i++) {
             String[] f = files.get(i);
@@ -222,7 +226,8 @@ public final class WebSetup {
         String job = site.isChatGpt() ? ChatGpt.JOB : JOB_FN;
         return "(" + job + ")(" + site.js + "," + id + "," + arr + "," + (text == null ? "null" : jsString(text))
                 + "," + send + ",{slot:" + jsString(slot) + ",cb:" + jsString(cb) + ",wait:" + wait
-                + (folderUrl == null ? "" : ",folderUrl:" + jsString(folderUrl)) + "});";
+                + (folderUrl == null ? "" : ",folderUrl:" + jsString(folderUrl))
+                + (taskKey == null ? "" : ",taskKey:" + jsString(taskKey)) + "});";
     }
 
     /** Pictures shared to Float AI (re-run until it reports through shareResult). */

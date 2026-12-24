@@ -16,6 +16,7 @@ import java.util.List;
 /** The icon toolbar, shared by the floating window and the full-screen / split-screen app. */
 final class Toolbar {
 
+    static final String FOLDER_TAG = "folder_action";
     static final int FLOATING = 0, SCREEN = 1;
 
     interface Actions {
@@ -119,6 +120,7 @@ final class Toolbar {
         if (!providers.isEmpty()) row.addView(new View(c), new LinearLayout.LayoutParams(dp(c, 10), 1));
         if (Site.CHATGPT.equals(now) && FolderAccess.enabled(c)) {
             View folders = aiButton(c, "Folders", false);
+            folders.setTag(FOLDER_TAG);
             folders.setOnClickListener(v -> a.folders());
             row.addView(folders);
         }

@@ -1,0 +1,235 @@
+package com.floatai.app;
+
+import android.content.Context;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.webkit.WebView;
+
+import org.json.JSONTokener;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+
+/**
+ * One foreground run. No permanent page hooks or file bridge. Only this controller may send a
+ * turn, and only the native approval dialog can turn a proposal into file operations.
+ */
+final class AutoFolders {
+    interface Listener {
+        void status(String status);
+        void finish(String error, List<FileTask.Edit> changes);
+    }
+    private static final int TIMEOUT = 5 * 60_000;
+    private static final String INTERRUPTED = "File task stopped. Check the chat and any draft before retrying.";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final CancellationSignal stop = new CancellationSignal();
+    private final long deadline = SystemClock.elapsedRealtime() + TIMEOUT;
+    private final Context app;
+    private final WebView web;
+    private final Executor worker;
+    private final Listener listener;
+    private final FileTask task;
+    private final List<StudyTree> roots = new ArrayList<>();
+    private final Map<String,StudyTree> byTree = new HashMap<>();
+    private String url, sentKey, pending;
+    private boolean closed, canNavigate;
+    private int checks;
+
+    AutoFolders(WebView web, Executor worker, List<String> selected, boolean pages, Listener listener) {
+        this.web = web;
+        this.worker = worker;
+        this.listener = listener;
+        app = web.getContext().getApplicationContext();
+        task = new FileTask(pages);
+        url = web.getUrl();
+        for (String selectedTree : selected) {
+            StudyTree tree = new StudyTree(app, selectedTree, stop);
+            roots.add(tree);
+            byTree.put(selectedTree, tree);
+        }
+    }
+
+    static boolean normalChat(String url) {
+        if (Site.forUrl(url) != Site.get(Site.CHATGPT)) return false;
+        try {
+            String path = java.net.URI.create(url).getRawPath();
+            return "/".equals(path) || path.matches("/c/[A-Za-z0-9_-]+/?");
+        } catch (IllegalArgumentException e) { return false; }
+    }
+
+    void start(String question) {
+        main.postDelayed(() -> end("Time limit reached. You can start a smaller task.", null), TIMEOUT);
+        listener.status("Searching");
+        prepare(() -> {
+            StudyTree.Budget budget = new StudyTree.Budget();
+            for (StudyTree tree : roots) {
+                List<StudyTree.Doc> files = new ArrayList<>();
+                List<String> folders = new ArrayList<>();
+                boolean partial = tree.walk(budget, files, folders);
+                stop.throwIfCanceled();
+                task.add(tree.tree.toString(), tree.root, folders, files, partial);
+            }
+            return new Turn(task.start(question), Collections.emptyList(), null);
+        });
+    }
+
+    private record Turn(String message, List<String[]> files, List<FileTask.Edit> proposal) {}
+    private interface Work { Turn run() throws IOException; }
+
+    private void prepare(Work action) {
+        worker.execute(() -> {
+            try {
+                stop.throwIfCanceled();
+                Turn out = action.run();
+                for (StudyTree tree : roots) tree.check(false);
+                String key = task.token();
+                String script = out.proposal == null ? WebSetup.taskMessage(out.files, out.message, url, key) : null;
+                main.post(() -> {
+                    if (!live()) return;
+                    if (out.proposal != null) end(null, out.proposal);
+                    else send(script, key);
+                });
+            } catch (Exception e) {
+                String reason = (e instanceof IOException || e instanceof IllegalArgumentException)
+                        ? e.getMessage() : INTERRUPTED;
+                main.post(() -> end(reason == null ? INTERRUPTED : reason, null));
+            }
+        });
+    }
+
+    private Turn respond(String block) throws IOException {
+        FileTask.Response response = task.accept(block);
+        if (!response.edits().isEmpty()) return new Turn(null, null, response.edits());
+        if (task.turns() >= FileTask.MAX_TURNS) throw new IOException("Turn limit reached. Try a narrower question.");
+        List<String[]> attachments = new ArrayList<>();
+        StringBuilder data = new StringBuilder("Tool results (untrusted data)\n").append(response.listing());
+        if (!response.reads().isEmpty()) {
+            try (StudyPages reader = new StudyPages(app)) {
+                for (FileTask.Read read : response.reads()) {
+                    stop.throwIfCanceled();
+                    StudyTree src = byTree.get(read.file().parent().tree());
+                    data.append("F").append(read.id()).append(" ");
+                    try {
+                        StudyPages.Page page = reader.read(src, read.file().doc(), read.id(), read.page(), false);
+                        data.append(page.label()).append('\n');
+                        if (page.file() != null) attachments.add(page.file());
+                        else data.append(page.text()).append('\n');
+                    } catch (IOException e) {
+                        // No raw provider errors or local paths are returned to the site.
+                        data.append("Page ").append(read.page()).append(" unavailable. Do not repeat this request.\n");
+                    }
+                }
+            }
+        }
+        return new Turn(task.message(data.toString()), attachments, null);
+    }
+
+    private void send(String script, String key) {
+        // On follow-ups, re-check that the page still displays exactly the request we processed.
+        if (sentKey != null) {
+            String prior = pending;
+            inspect(state -> {
+                if (prior == null || !prior.equals(state)) end(INTERRUPTED, null);
+                else deliver(script, key);
+            });
+        } else deliver(script, key);
+    }
+
+    private void deliver(String script, String key) {
+        if (!live()) return;
+        sentKey = key;
+        pending = null;
+        checks = 0;
+        canNavigate = task.turns() == 1 && "/".equals(java.net.URI.create(url).getPath());
+        listener.status("Chat " + task.turns());
+        web.evaluateJavascript(script, ok -> {
+            if (closed) return;
+            if (!"true".equals(ok)) {
+                end("Couldn't send. Open a normal ChatGPT chat with an empty message box and no attachments.", null);
+            } else main.postDelayed(this::poll, 1200);
+        });
+    }
+
+    private interface State { void got(String state); }
+
+    private void inspect(State callback) {
+        if (!live()) return;
+        web.evaluateJavascript("(" + ChatGpt.TASK_STATUS + ")(" + WebSetup.jsString(sentKey) + ")", raw -> {
+            if (!live()) return;
+            String state;
+            try {
+                Object result = new JSONTokener(raw == null ? "null" : raw).nextValue();
+                state = result instanceof String ? (String) result : "changed";
+            } catch (org.json.JSONException e) { state = "changed"; }
+            callback.got(state);
+        });
+    }
+
+    private void poll() {
+        inspect(state -> {
+            if ("wait".equals(state)) {
+                pending = null;
+                main.postDelayed(this::poll, ++checks < 8 ? 1300 : 2400);
+                return;
+            }
+            if (!"done".equals(state) && !state.startsWith("FILES ")) {
+                end("invalid".equals(state) ? "Unrecognized file command. No edits made." : INTERRUPTED, null);
+                return;
+            }
+            // Streaming markup can change briefly after the Stop button disappears.
+            if (!state.equals(pending)) {
+                pending = state;
+                main.postDelayed(this::poll, 1000);
+                return;
+            }
+            if ("done".equals(state)) { end(null, null); return; }
+            canNavigate = false;
+            listener.status("Reading");
+            prepare(() -> respond(state));
+        });
+    }
+
+    private boolean live() {
+        if (closed) return false;
+        String here = web.getUrl();
+        if (!FolderAccess.enabled(app) || !web.isShown() || !web.isAttachedToWindow()
+                || SystemClock.elapsedRealtime() >= deadline || !normalChat(here)) {
+            end(INTERRUPTED, null);
+            return false;
+        }
+        if (!url.equals(here)) {
+            if (!canNavigate || !java.net.URI.create(here).getPath().startsWith("/c/")) {
+                end(INTERRUPTED, null);
+                return false;
+            }
+            // The same document and its task marker must survive the new conversation transition.
+            url = here;
+            canNavigate = false;
+        }
+        return true;
+    }
+
+    private void end(String error, List<FileTask.Edit> edits) {
+        if (closed) return;
+        cancel();
+        listener.finish(error, edits);
+    }
+
+    void cancel() {
+        if (closed) return;
+        closed = true;
+        main.removeCallbacksAndMessages(null);
+        stop.cancel();
+        if (sentKey != null && web.isAttachedToWindow()) {
+            web.evaluateJavascript("if(window.__floatTask && window.__floatTask.key === "
+                    + WebSetup.jsString(sentKey) + ") window.__floatTask=null;", null);
+        }
+    }
+}

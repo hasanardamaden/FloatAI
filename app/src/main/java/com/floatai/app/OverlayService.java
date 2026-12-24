@@ -1198,7 +1198,7 @@ public class OverlayService extends Service {
         @Override public void doc() { openDocs(); }
         @Override public void folders() {
             if (site == null || !site.isChatGpt()) return;
-            if (folders == null) folders = new FolderTools(ui, true, web);
+            if (folders == null) folders = new FolderTools(ui, true, web, toolbarRow);
             folders.open();
         }
         @Override public void prompt(int index) { runPrompt(index); }

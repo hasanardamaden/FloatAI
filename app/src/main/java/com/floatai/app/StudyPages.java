@@ -49,9 +49,14 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
     }
 
     Page read(StudyTree tree, StudyTree.Doc doc, int id, int page) throws IOException {
+        return read(tree, doc, id, page, true);
+    }
+
+    Page read(StudyTree tree, StudyTree.Doc doc, int id, int page, boolean thumbnail) throws IOException {
+        if (!FolderRules.supported(doc.name())) throw new IOException("No page preview for this type.");
         String ext = FolderRules.extension(doc.name()).toLowerCase(Locale.ROOT);
         String label = "ID " + id + " • " + doc.name();
-        if (ext.equals(".txt") || ext.equals(".md")) {
+        if (ext.equals(".txt") || ext.equals(".md") || ext.equals(".csv") || ext.equals(".log") || ext.equals(".tsv")) {
             try (InputStreamReader in = new InputStreamReader(
                     new ParcelFileDescriptor.AutoCloseInputStream(tree.open(doc)), StandardCharsets.UTF_8)) {
                 if (page > 1000) throw new IOException("Text block limit reached.");
@@ -111,8 +116,8 @@ final class StudyPages implements AutoCloseable, ServiceConnection {
             throw new IOException("Can't render this page. It may be locked, damaged or too large.");
         BitmapFactory.Options opt = new BitmapFactory.Options();
         opt.inSampleSize = 4;
-        Bitmap thumb = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opt);
-        if (thumb == null) throw new IOException("Invalid preview.");
+        Bitmap thumb = thumbnail ? BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opt) : null;
+        if (thumbnail && thumb == null) throw new IOException("Invalid preview.");
         String file = "doc-" + id + "-p" + page + ".jpg";
         return new Page(label + " • page " + page + "/" + count + " • " + file, "",
                 new String[]{Base64.encodeToString(jpeg, Base64.NO_WRAP), "image/jpeg", file}, thumb);

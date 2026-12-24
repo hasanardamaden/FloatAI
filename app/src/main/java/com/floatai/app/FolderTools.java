@@ -35,13 +35,16 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** One per ChatGPT WebView. Only native taps can start a scan, share a draft, or approve a rename. */
+/** One per ChatGPT WebView. Only native taps can start a run or approve a change. */
 final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeListener {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Context ui;
     private final boolean overlay;
     private final WebView web;
+    private final LinearLayout toolbar;
+    private AutoFolders auto;
+    private List<FileTask.Edit> reverse = Collections.emptyList();
     private AlertDialog dialog;
     private StudyTree active;
     private FolderSession session;
@@ -51,7 +54,8 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
     private String address;
     private long expires;
 
-    FolderTools(Context ui, boolean overlay, WebView web) {
+    FolderTools(Context ui, boolean overlay, WebView web, LinearLayout toolbar) {
+        this.toolbar = toolbar;
         this.ui = ui;
         this.overlay = overlay;
         this.web = web;
@@ -64,6 +68,7 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
 
     void pause() {
         generation++;
+        stopTask();
         if (active != null) active.stop.cancel();
         active = null;
         if (dialog != null) dialog.dismiss();
@@ -75,6 +80,7 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         pause();
         session = null;
         undo = Collections.emptyList();
+        reverse = Collections.emptyList();
         main.removeCallbacks(expire);
     }
 
@@ -105,6 +111,11 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
     }
 
     void open() {
+        if (auto != null) {
+            stopTask();
+            toast("Task stopped. Check the chat for any draft or pages already added.");
+            return;
+        }
         if (!available()) { toast("Enable folders in Settings and open ChatGPT."); return; }
         if (FolderAccess.roots(ui).isEmpty()) {
             toast("Choose a folder in Settings → ChatGPT folders → Add folder.");
@@ -117,17 +128,109 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
         if (session != null && !session.chat.equals(address) && !newConversation(session.chat, address))
             session = null;
         LinearLayout body = column();
+        button(body, "Automatic task", this::taskSetup);
+        text(body, "Ask in your own words. Float AI finds files and asks before making changes.", false);
+        if (!reverse.isEmpty()) button(body, "Undo moves and renames…", () -> reviewEdits(reverse, true));
         if (session != null && !session.shared.isEmpty()) {
             text(body, "Current folder\n" + FolderAccess.label(session.root), true);
             button(body, "Review ChatGPT reply", this::reviewReply);
             button(body, "Choose more files", () -> choose(session, ""));
         }
         if (!undo.isEmpty()) button(body, "Undo last rename…", () -> reviewChanges(undoRoot, undo, true));
-        text(body, "Choose a folder and its subfolders. You review what goes to ChatGPT.", false);
+        text(body, "Or choose files manually", true);
         button(body, "Suggest names", () -> selectRoot(true));
         button(body, "Ask about files", () -> selectRoot(false));
-        if (session != null || !undo.isEmpty()) button(body, "End session and clear undo", this::reset);
+        if (session != null || !undo.isEmpty() || !reverse.isEmpty()) button(body, "End session and clear undo", this::reset);
         show("ChatGPT folders", body);
+    }
+
+    private void taskLabel(String status) {
+        TextView button = toolbar.findViewWithTag(Toolbar.FOLDER_TAG);
+        if (button != null) {
+            button.setText(status == null ? "Folders" : "Stop · " + status);
+            button.setContentDescription(status == null ? "Folders" : "Stop file task. " + status);
+        }
+    }
+
+    private void stopTask() {
+        if (auto != null) auto.cancel();
+        auto = null;
+        taskLabel(null);
+    }
+
+    private void taskSetup() {
+        if (!AutoFolders.normalChat(address)) {
+            info("Open a normal chat", "Start a new ChatGPT chat or open an existing conversation.");
+            return;
+        }
+        LinearLayout body = column();
+        EditText question = input("Find my circuit notes and move them to Courses", 1200);
+        question.setMinLines(2);
+        question.setMaxLines(5);
+        question.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        body.addView(question);
+        text(body, "Search these folders and subfolders", true);
+        List<String> roots = FolderAccess.roots(ui);
+        List<CheckBox> boxes = new ArrayList<>();
+        for (String root : roots) {
+            CheckBox box = check(FolderAccess.label(root), roots.size() <= FileTask.MAX_ROOTS);
+            boxes.add(box);
+            body.addView(box);
+        }
+        text(body, "Starting sends your question and selected folder names to ChatGPT, then automatically "
+                + "shares matching names and relative paths. Choose only folders you trust.", false);
+        CheckBox read = check("Allow requested pages to be sent automatically (up to 8)", true);
+        body.addView(read);
+        text(body, "Stay in this chat. Tap Stop on the toolbar to end the task. You review all file changes.", false);
+        button(body, "Start and send", () -> {
+            String prompt = question.getText().toString().trim();
+            if (prompt.isEmpty()) { toast("Enter your question or instruction."); return; }
+            List<String> selected = new ArrayList<>();
+            for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isChecked()) selected.add(roots.get(i));
+            if (selected.isEmpty() || selected.size() > FileTask.MAX_ROOTS) {
+                toast("Choose 1 to " + FileTask.MAX_ROOTS + " folders.");
+                return;
+            }
+            dialog.dismiss();
+            session = null;
+            extend();
+            auto = new AutoFolders(web, IO, selected, read.isChecked(), new AutoFolders.Listener() {
+                @Override public void status(String status) { taskLabel(status); }
+                @Override public void finish(String error, List<FileTask.Edit> changes) {
+                    auto = null;
+                    taskLabel(null);
+                    if (!available()) return;
+                    address = web.getUrl();
+                    if (error != null) info("Task stopped", error);
+                    else if (changes != null) reviewEdits(changes, false);
+                    else toast("File task finished. See ChatGPT for the answer.");
+                }
+            });
+            auto.start(prompt);
+        });
+        show("Automatic task", body);
+    }
+
+    private void reviewEdits(List<FileTask.Edit> edits, boolean restoring) {
+        LinearLayout body = column();
+        text(body, "Only checked actions will run. Keep any new folders their files need. "
+                + "You can undo the last batch of moves and renames in this window. Copies and new folders stay.", false);
+        List<CheckBox> boxes = new ArrayList<>();
+        for (FileTask.Edit edit : edits) {
+            CheckBox box = check(edit.description(), true);
+            boxes.add(box);
+            body.addView(box);
+        }
+        button(body, restoring ? "Undo checked changes" : "Apply checked changes", () -> {
+            List<FileTask.Edit> approved = new ArrayList<>();
+            for (int i = 0; i < edits.size(); i++) if (boxes.get(i).isChecked()) approved.add(edits.get(i));
+            if (approved.isEmpty()) { toast("No actions selected."); return; }
+            work(approved.get(0).target().tree(), "Applying changes…",
+                    tree -> new FileEdits(ui, tree.stop).apply(approved),
+                    result -> info("File results", result.report() + (result.undo().isEmpty() ? ""
+                            : "\n\nUse Folders → Undo moves and renames before ending this session.")));
+        });
+        show(restoring ? "Review undo" : "Review file changes", body);
     }
 
     // A newly submitted chat changes from / to /c/<id>. Pin once a *valid* reply has been seen.
@@ -165,8 +268,16 @@ final class FolderTools implements SharedPreferences.OnSharedPreferenceChangeLis
                     if (result instanceof StudyTree.Result edits && version == permissionsVersion) {
                         session = null;
                         if (!edits.undo().isEmpty()) {
+                            reverse = Collections.emptyList();
                             undo = edits.undo();
                             undoRoot = root;
+                        }
+                    }
+                    if (result instanceof FileEdits.Result edits && version == permissionsVersion) {
+                        session = null;
+                        if (!edits.undo().isEmpty()) {
+                            reverse = edits.undo();
+                            undo = Collections.emptyList();
                         }
                     }
                     if (ticket != generation || !live()) return;

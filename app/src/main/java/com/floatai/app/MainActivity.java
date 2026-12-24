@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
         }
         @Override public void folders() {
             if (site == null || !site.isChatGpt()) return;
-            if (folders == null) folders = new FolderTools(MainActivity.this, false, web);
+            if (folders == null) folders = new FolderTools(MainActivity.this, false, web, toolbarRow);
             folders.open();
         }
         @Override public void prompt(int index) { runPrompt(index); }

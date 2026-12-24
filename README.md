@@ -19,27 +19,45 @@ Puts the Gemini, Claude and ChatGPT websites, signed in with **your own accounts
 - Pick the model in the site's own model menu.
 - E-ink tweaks: animations and transitions are turned off, the page stays in light mode, and the window is black and white.
 
-## ChatGPT folders (3.17)
+## ChatGPT folders (3.18)
 
-This optional feature starts **off**. It works in the ChatGPT tab in Float AI, both full-screen and floating. It adds no server, API key or background file monitor.
+### Automatic task
+
+1. In **Settings · 3.18 → ChatGPT folders**, enable folder commands and add local folders. A saved folder includes its subfolders.
+2. Open a normal ChatGPT conversation with an empty message box in Float AI. Tap **Folders → Automatic task**, type a question or instruction, and check the folders this task can use.
+3. **Start and send** shares the question, folder names and matching relative paths with chatgpt.com. The page option starts checked. Uncheck it for names only. When checked, ChatGPT can also request pages from listed files without another confirmation. Choose only folders whose content you’re comfortable sharing.
+4. Stay in the same window. Float AI sends requested results automatically. Tap **Stop** on the toolbar to stop further requests. A chat change, hidden window, interrupted send or timeout can also end the task. Check the draft and chat before retrying. Anything already sent or attached may remain on the website.
+5. Answers appear in the chat. If ChatGPT proposes file changes, review the full paths in the Android dialog, uncheck unwanted actions and tap **Apply checked changes**. Keep the parent folders needed by the checked actions. The results dialog reports what Android completed.
+
+Try “Find my differential equations notes, read the first page of each, and move the relevant ones into a new Exam review folder under Mathematics. Rename the scans using their titles.” For a question, try “Find the circuits handout and explain the example on page 4.”
+
+- **Discovery** scans metadata once per task across up to eight checked roots. Local keyword matching ignores case and accents. Folders, names and page requests use temporary IDs. The app returns up to 12 initial matches and 24 results per search page, with a 120-row task budget. Search covers filenames and subfolders. There is no full-text or handwriting index.
+- **Reading** is limited to four pages per turn and eight pages per task. Requests can include specific PDF pages, JPEG/PNG/WebP images and blocks from UTF-8 TXT, MD, CSV, TSV or LOG files. Other visible files with supported names can be listed, moved or copied without reading their contents into the chat.
+- **Changes** support creating folders including nested folders, copying, moving, and renaming, including a new name in a move or copy. Up to 30 changes can be reviewed together. The app checks permissions, metadata, extensions, parent folders and collisions before starting. It streams copies through a temporary file and verifies the byte count. Moves require support from Android and the same storage volume. To transfer to an SD card, ask for a copy. There is no delete or overwrite command.
+- **Undo moves and renames** is available for the most recent such batch until the session ends. It leaves new copies and folders intact. A batch can partially complete if storage changes or you stop it. Check the results and affected files before repeating a request.
+- **Boundaries** apply to a single foreground task with a five-minute and seven-message limit. Only the latest reply paired with the current request key can ask for more data. Regular chats, sign-in screens, shared links and other AI tabs do not start file tasks. The site may change its markup, or ChatGPT may respond in prose instead of using a command. Use the manual controls if that happens.
+
+### Manual selection
+
+Folder commands start **off**. It works in the ChatGPT tab in Float AI, both full-screen and floating. It adds no server, API key or background file monitor.
 
 1. In **Settings → ChatGPT folders**, enable folder commands and use **Add folder**. Choose a study folder in Android's local storage picker. Add more folders separately. Each includes its subfolders. Overlapping roots are rejected so revoking one is unambiguous.
 2. In ChatGPT, wait for an empty draft, then tap **Folders → Suggest names**. Choose one saved folder. Likely generic names appear first. Check up to four files, then tap **Preview**. Changing the filter resets the selection. Check all the previews, including any files selected for you.
 3. **Add to ChatGPT** exposes the shown data to chatgpt.com. Attachments can upload immediately. The app prepares a draft with instructions. Review it, add preferences such as “Use Turkish titles” and press **Send** yourself.
-4. After the answer finishes, tap **Folders → Review ChatGPT reply** in the same window. If the site layout changed, paste the contents of the command block when prompted. Uncheck any unwanted changes, then tap **Rename checked files**. No overwrite, deletion, folder creation or moves are requested. **Folders → Undo last rename** can restore the last confirmed batch in this window. A new rename replaces the previous undo list. A storage error or interruption may leave a partially applied batch. Check the names before retrying.
+4. After the answer finishes, tap **Folders → Review ChatGPT reply** in the same window. If the site layout changed, paste the contents of the command block when prompted. Uncheck any unwanted changes, then tap **Rename checked files**. This manual action only renames files in place. **Folders → Undo last rename** can restore the last confirmed batch in this window. A new rename replaces the previous undo list. A storage error or interruption may leave a partially applied batch. Check the names before retrying.
 5. For questions, use **Folders → Ask about files**. Select up to 30 relative filenames, or include the first pages of up to four files. Add your question at the end of the draft. If ChatGPT requests more pages or a filename search, review its reply as above. This mode cannot rename anything.
 
 ### Scope and limits
 
 - **Switch off** to end sessions in both windows, discard in-memory results and hide the button. **Remove** releases the saved Android permission. Switching off preserves the folder choices. Neither action recalls data already added to a website or rolls back an edit already in progress. Normal manual attachments and the separate Document button are unaffected.
-- The local picker uses Android's external storage provider for internal storage or an SD card. The folder feature never uses the older all-files browser. Each scan reads metadata only, up to 10,000 entries, 1,000 directories or about 20 seconds. A partial scan is flagged. Choose a narrower root if needed. Hidden files and unsupported names or formats are skipped. No permanent content index is built.
-- Supported previews are PDF pages, JPEG/PNG/WebP images and UTF-8 TXT/MD excerpts. Images and PDF pages are rendered in an isolated process, resized and sent as JPEGs. Text blocks are 3,000 characters each. Scans, small print, rotated images, locked files or unusual encodings may give poor results. Only share material you are comfortable uploading.
-- Only a tap on **Review ChatGPT reply** looks for one command block in the latest assistant message. FIND filters the current scan locally. READ uses IDs from the reviewed selection and requests up to four pages. RENAME is available in naming mode only. Folder commands never run arbitrary code. Each command carries a temporary session ID. There is no automatic send loop.
+- The local picker uses Android's external storage provider for internal storage or an SD card. The folder feature never uses the older all-files browser. Each scan reads metadata only, up to 10,000 entries, about 1,000 directories, two million path characters or roughly 20 seconds. A partial scan is flagged. Choose a narrower root if needed. Hidden files and unsafe names are skipped. No permanent content index is built.
+- Supported previews are PDF pages, JPEG/PNG/WebP images and UTF-8 text excerpts. Images and PDF pages are rendered in an isolated process, resized and sent as JPEGs. Text blocks are 3,000 characters each. Scans, small print, rotated images, locked files or unusual encodings may give poor results. Only share material you are comfortable uploading.
+- In manual mode, a tap on **Review ChatGPT reply** looks for one command block in the latest assistant message. FIND filters the current scan locally. READ uses IDs from the reviewed selection and requests up to four pages. RENAME is available in naming mode only. Folder commands never run arbitrary code. Each command carries a temporary session ID. Manual mode never auto-sends.
 - Sessions expire after 30 minutes of inactivity. Changing provider, using New chat, changing folder permissions or closing the app clears the session and undo. Stay in the same ChatGPT conversation and window. ChatGPT may answer in ordinary text or decline a command. Review every suggestion.
 
 ## Install
 
-1. On the tablet, download `FloatAI.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
+1. On the tablet, download `FloatAI-3.18.apk` from this repo's **Releases** page and open it. Allow "install unknown apps" if Android asks.
 2. Open Float AI and sign in on the website you want. ChatGPT starts at the left of the toolbar. For Claude, tap **Claude** in the window's toolbar and sign in there with your email (a code is sent to you; Google sign-in may not work inside the app).
 3. Tap **Open overlay permission** and turn it on.
 4. Tap **START**. When Android asks to share the screen, choose **Entire screen** (with Capture Core installed, Capture Core asks instead, once).

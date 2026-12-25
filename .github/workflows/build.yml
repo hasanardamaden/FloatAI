@@ -1,67 +1,51 @@
-name: Build APK
-
+name: Publish verified APK
 on:
   push:
-  workflow_dispatch:
-
+    branches: [publish-v3.24]
 permissions:
+  actions: read
   contents: write
-
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: '51674257595'
+      COMMIT: 1bf6731db7fb523ff51e05918be7390ae7fb8a3e
+      REPO: hasanardamaden/FloatAI
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Check the ChatGPT composer in offline Chrome
-        if: github.ref == 'refs/heads/boox-improvements'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/browser-test"
-          "$RUNNER_TEMP/browser-test/bin/pip" install -q playwright==1.58.0
-          javac -d qa/classes app/src/main/java/com/floatai/app/ChatGpt.java qa/Render.java
-          java -cp qa/classes com.floatai.app.Render
-          "$RUNNER_TEMP/browser-test/bin/python" qa/chat_test.py
-
-      - name: Build
-        run: |
-          set -o pipefail
-          gradle --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
-
-      - name: Save build log on failure (branch build-log)
-        if: failure() && github.ref != 'refs/heads/boox-improvements'
-        run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@users.noreply.github.com"
-          cp build.log /tmp/build.log
-          git checkout --orphan build-log
-          git rm -rf --cached . > /dev/null
-          cp /tmp/build.log build.log
-          git add build.log
-          git commit -m "build log"
-          git push -f origin build-log
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk FloatAI.apk
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: FloatAI-apk
-          path: FloatAI.apk
+          run-id: 51674257595
+          github-token: ${{ github.token }}
+      - name: Verify the tested build, its version and its signing key
+        run: |
+          test "$(gh api "repos/$REPO/actions/runs/$RUN" --jq '.head_sha + " " + .conclusion')" = "$COMMIT success"
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$TOOLS/aapt" dump badging FloatAI.apk | grep "^package: name='com.floatai.app' versionCode='28' versionName='3.24'"
+          KEY=$(keytool -exportcert -keystore app/floatai.jks -alias floatai -storepass floatai123 2>/dev/null | sha256sum | cut -d' ' -f1)
+          "$TOOLS/apksigner" verify --print-certs FloatAI.apk | tee certs.txt
+          grep -qi "certificate SHA-256 digest: $KEY" certs.txt
+          mv FloatAI.apk FloatAI-3.24.apk
+          sha256sum FloatAI-3.24.apk | tee checksum.txt
+      - name: Publish
+        run: |
+          cat > notes.md <<'NOTES'
+          ChatGPT now sees your handwriting on single PDF pages.
 
-      - name: Publish to Releases (direct download link)
-        if: github.ref != 'refs/heads/boox-improvements'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Float AI (latest build)
-          files: FloatAI.apk
-          make_latest: true
+          - Pen strokes, highlights and stamps saved in a PDF are drawn onto the page picture. Before, only the printed page was sent.
+          - Strokes saved by older NeoReader versions are drawn too.
+          - If something on a page can't be drawn, ChatGPT is told to get the whole file.
+
+          NeoReader saves new handwriting into the PDF when you close the document or tap Embed PDF.
+
+          Tested with sample PDFs. Not yet tested on a physical BOOX tablet.
+          NOTES
+          gh release create v3.24 FloatAI-3.24.apk --repo "$REPO" --target "$COMMIT" --title 'Float AI 3.24' --notes-file notes.md --latest
+      - name: Verify anonymous APK download
+        run: |
+          rm FloatAI-3.24.apk
+          curl --retry 5 --retry-all-errors -fsSL "https://github.com/$REPO/releases/download/v3.24/FloatAI-3.24.apk" -o FloatAI-3.24.apk
+          sha256sum --check checksum.txt
